@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #FAF9F6;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F3F2EE;
+  --border-hairline: #E5E3DC;
+  --text-primary: #141B1D;
+  --text-secondary: #4A5558;
+  --text-muted: #687377;
+  --accent-teal: #0F4C5C;
+  --accent-gold: #9A7209;
+}
+
+html.dark {
+  --bg-canvas: #121517;
+  --bg-surface: #1A1E21;
+  --bg-subtle: #22272B;
+  --border-hairline: #2C3338;
+  --text-primary: #F3F4F6;
+  --text-secondary: #C2C8CC;
+  --text-muted: #939CA3;
+  --accent-teal: #2DD4BF;
+  --accent-gold: #EAB308;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+.font-arabic {
+  font-family: 'Noto Naskh Arabic', serif;
+  line-height: 1.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

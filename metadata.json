@@ -1,0 +1,6 @@
+{
+  "name": "Mawrid — Arabic Terminology Studio",
+  "description": "A minimalist English-to-Arabic terminology platform for Arabic language and studies across Football, Journalism, Education, Law, Health, and Technology.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

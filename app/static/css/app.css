@@ -1,0 +1,106 @@
+:root {
+  --bg-canvas: #FAF9F6;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F3F2EE;
+  --border-hairline: #E5E3DC;
+  --text-primary: #141B1D;
+  --text-secondary: #4A5558;
+  --text-muted: #687377;
+  --accent-teal: #0F4C5C;
+  --accent-teal-hover: #0B3A47;
+  --accent-teal-soft: rgba(15, 76, 92, 0.08);
+  --accent-gold: #9A7209;
+  --accent-gold-border: #D4AF37;
+  --accent-gold-soft: rgba(197, 155, 39, 0.12);
+}
+
+html.dark {
+  --bg-canvas: #121517;
+  --bg-surface: #1A1E21;
+  --bg-subtle: #22272B;
+  --border-hairline: #2C3338;
+  --text-primary: #F3F4F6;
+  --text-secondary: #C2C8CC;
+  --text-muted: #939CA3;
+  --accent-teal: #2DD4BF;
+  --accent-teal-hover: #14B8A6;
+  --accent-teal-soft: rgba(45, 212, 191, 0.12);
+  --accent-gold: #EAB308;
+  --accent-gold-border: #CA8A04;
+  --accent-gold-soft: rgba(234, 179, 8, 0.12);
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.font-arabic {
+  font-family: 'Noto Naskh Arabic', serif;
+  line-height: 1.85;
+  letter-spacing: 0;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.surface-subtle {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.text-teal-accent {
+  color: var(--accent-teal);
+}
+
+.bg-teal-primary {
+  background-color: #0F4C5C;
+  color: #FFFFFF;
+}
+
+.bg-teal-primary:hover {
+  background-color: #0B3A47;
+}
+
+.text-gold-accent {
+  color: var(--accent-gold);
+}
+
+.border-hairline {
+  border-color: var(--border-hairline);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--accent-teal);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

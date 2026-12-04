@@ -1,0 +1,64 @@
+{% from "components/icons.html" import icon %}
+
+<header class="sticky top-0 z-40 border-b border-hairline bg-[var(--bg-canvas)]/95 backdrop-blur-sm">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+    <!-- Brand Zone -->
+    <a href="/" class="flex items-baseline gap-2.5 whitespace-nowrap shrink-0 text-[var(--text-primary)] hover:opacity-90 transition-opacity">
+      <span class="text-xl font-bold tracking-tight">Mawrid</span>
+      <span class="font-arabic text-lg font-semibold text-teal-accent" dir="rtl">مَوْرِد</span>
+    </a>
+
+    <!-- Navigation Zone -->
+    <nav aria-label="Primary" class="hidden md:flex items-center gap-7 text-sm font-medium text-[var(--text-secondary)]">
+      <a href="/" data-i18n="nav_home" class="hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0">Home</a>
+      <a href="/#categories" data-i18n="nav_categories" class="hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0">Categories</a>
+      <a href="/#term-of-day" data-i18n="nav_totd" class="hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0">Term of the Day</a>
+      <a href="/#sample-glossary" data-i18n="nav_glossary" class="hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0">Sample Terms</a>
+    </nav>
+
+    <!-- Controls Zone -->
+    <div class="flex items-center gap-2.5 shrink-0">
+      <label for="lang-select" class="sr-only">Interface language</label>
+      <select
+        id="lang-select"
+        aria-label="Interface language"
+        class="h-10 px-2.5 text-sm font-medium rounded-lg border border-hairline bg-[var(--bg-surface)] text-[var(--text-primary)] cursor-pointer"
+      >
+        <option value="en">EN</option>
+        <option value="ar">العربية</option>
+        <option value="fr">FR</option>
+        <option value="es">ES</option>
+      </select>
+
+      <button
+        id="theme-toggle"
+        type="button"
+        aria-label="Toggle dark mode"
+        aria-pressed="false"
+        class="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors"
+      >
+        <span data-icon="moon">{{ icon("moon", "w-4 h-4") }}</span>
+        <span data-icon="sun" class="hidden">{{ icon("sun", "w-4 h-4") }}</span>
+      </button>
+
+      <button
+        id="mobile-menu-btn"
+        type="button"
+        aria-label="Open navigation menu"
+        aria-expanded="false"
+        aria-controls="mobile-menu"
+        class="md:hidden h-10 w-10 inline-flex items-center justify-center rounded-lg border border-hairline bg-[var(--bg-surface)] text-[var(--text-primary)]"
+      >
+        {{ icon("menu", "w-5 h-5") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Mobile Navigation Drawer -->
+  <nav id="mobile-menu" aria-label="Mobile" class="hidden md:hidden border-t border-hairline bg-[var(--bg-surface)] px-4 py-3 space-y-1">
+    <a href="/" data-i18n="nav_home" class="block px-3 py-2.5 rounded-lg text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]">Home</a>
+    <a href="/#categories" data-i18n="nav_categories" class="block px-3 py-2.5 rounded-lg text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]">Categories</a>
+    <a href="/#term-of-day" data-i18n="nav_totd" class="block px-3 py-2.5 rounded-lg text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]">Term of the Day</a>
+    <a href="/#sample-glossary" data-i18n="nav_glossary" class="block px-3 py-2.5 rounded-lg text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]">Sample Terms</a>
+  </nav>
+</header>
