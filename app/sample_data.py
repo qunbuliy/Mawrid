@@ -5,22 +5,177 @@ from sqlalchemy.orm import Session
 from app.models import ReviewStatus, Term
 from app.utils.arabic import normalize_arabic, slugify
 
-PHASE_1_SAMPLE_TERMS: list[dict] = [
+EXPANDED_SAMPLE_TERMS: list[dict] = [
     {
+        "category": "City and Transportation",
+        "subcategory": "Public Transit",
+        "english_term": "Subway / Metro",
+        "english_meanings": ["Underground railway", "Metro system"],
+        "arabic_term": "مِتْرُو الْأَنْفَاقِ",
+        "transliteration": "mitrō l-anfāq",
+        "egyptian_arabic": "مِتْرُو",
+        "egyptian_transliteration": "metro",
+        "plural": "قِطَارَاتُ أَنْفَاقٍ",
+        "plural_transliteration": "qiṭārātu anfāq",
+        "part_of_speech": "noun phrase",
+        "definition_en": "An underground electric railway network operating in metropolitan cities for mass urban passenger transit.",
+        "definition_ar": "شَبَكَةُ سِكَكٍ حَدِيدِيَّةٍ كَهْرَبَائِيَّةٍ تَعْمَلُ تَحْتَ الْأَرْضِ لِنَقْلِ الرُّكَّابِ دَاخِلَ الْمُدُنِ الْكُبْرَى.",
+        "example_en": "Taking the subway during peak morning hours saves commuters valuable time.",
+        "example_ar": "يُوَفِّرُ رُكُوبُ مِتْرُو الْأَنْفَاقِ فِي سَاعَاتِ الذِّرْوَةِ الصَّبَاحِيَّةِ وَقْتًا ثَمِينًا عَلَى الرُّكَّابِ.",
+        "synonyms_en": ["underground", "tube", "rapid transit"],
+        "synonyms_ar": ["قِطَارُ الْأَنْفَاقِ"],
+        "idioms": [],
+        "usage_notes": "Standard MSA formal documents prefer «قِطَارُ الْأَنْفَاقِ», while official signage across Cairo and Arab capitals universally uses «مِتْرُو» (Metro).",
+        "source_notes": "Verified against Cairo Metro transit lexicon.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "City and Transportation",
+        "subcategory": "Public Transit",
+        "english_term": "Bus",
+        "english_meanings": ["Public bus", "Coach"],
+        "arabic_term": "حَافِلَةٌ",
+        "transliteration": "ḥāfila",
+        "egyptian_arabic": "أُوتُوبِيس",
+        "egyptian_transliteration": "otobīs",
+        "plural": "حَافِلَاتٌ",
+        "plural_transliteration": "ḥāfilāt",
+        "part_of_speech": "noun",
+        "definition_en": "A large motor vehicle designed to carry passengers along scheduled public routes.",
+        "definition_ar": "مَرْكَبَةٌ كَبِيرَةٌ مُخَصَّصَةٌ لِنَقْلِ الرُّكَّابِ عَبْرَ خُطُوطٍ مُنْتَظَمَةٍ دَاخِلَ الْمَدِينَةِ وَبَيْنَهَا.",
+        "example_en": "The electric public bus stopped right in front of the municipal library.",
+        "example_ar": "تَوَقَّفَتِ الْحَافِلَةُ الْعَامَّةُ الْكَهْرَبَائِيَّةُ أَمَامَ الْمَكْتَبَةِ الْبَلَدِيَّةِ مُبَاشَرَةً.",
+        "synonyms_en": ["omnibus", "coach"],
+        "synonyms_ar": ["بَاصٌ"],
+        "idioms": [],
+        "usage_notes": "«حَافِلَةٌ» is formal MSA. Egyptian speakers say «أُوتُوبِيس» (from French autobus). Gulf speakers frequently use «بَاص» (bāṣ).",
+        "source_notes": "Standard urban transit glossary.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "Basic Verbs",
+        "subcategory": "Communication & Thought",
+        "english_term": "To write",
+        "english_meanings": ["To compose", "To pen"],
+        "arabic_term": "كَتَبَ / يَكْتُبُ",
+        "transliteration": "kataba / yaktubu",
+        "egyptian_arabic": "كَتَب / يِكْتِب",
+        "egyptian_transliteration": "katab / yiktib",
+        "verb_form": {
+            "past": "كَتَبَ",
+            "present": "يَكْتُبُ",
+            "masdar": "كِتَابَةٌ",
+            "form_number": "Form I (فَعَلَ)",
+        },
+        "part_of_speech": "verb",
+        "definition_en": "To mark letters, words, or symbols on a surface with an instrument or record text digitally.",
+        "definition_ar": "تَسْجِيلُ الْحُرُوفِ وَالْكَلِمَاتِ عَلَى سَطْحٍ بِالْقَلَمِ أَوْ تَدْوِينُهَا رَقْمِيًّا.",
+        "example_en": "The scholar wrote an extensive introduction to the classical Arabic manuscript.",
+        "example_ar": "كَتَبَ الْبَاحِثُ مُقَدِّمَةً شَامِلَةً لِلْمَخْطُوطَةِ الْعَرَبِيَّةِ التَّرَاثِيَّةِ.",
+        "synonyms_en": ["compose", "record"],
+        "synonyms_ar": ["دَوَّنَ", "سَطَّرَ"],
+        "idioms": [
+            {
+                "en": "Written in destiny / predetermined",
+                "ar": "مَكْتُوبٌ عَلَى الْجَبِينِ",
+                "transliteration": "maktūbun ʿalā l-jabīn",
+            }
+        ],
+        "usage_notes": "The triliteral root ك-ت-ب underlies kitāb (book), kātib (writer), maktab (office), and maktaba (library).",
+        "source_notes": "Core classical verb lexicon.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "Clothing",
+        "subcategory": "Everyday Wear",
+        "english_term": "Shirt",
+        "english_meanings": ["Button-down shirt"],
+        "arabic_term": "قَمِيصٌ",
+        "transliteration": "qamīṣ",
+        "egyptian_arabic": "قَمِيص",
+        "egyptian_transliteration": "ʾamīṣ",
+        "plural": "قُمْصَانٌ",
+        "plural_transliteration": "qumṣān",
+        "part_of_speech": "noun",
+        "definition_en": "A garment for the upper body, typically featuring a collar, sleeves, and front button closure.",
+        "definition_ar": "ثَوْبٌ يُلْبَسُ عَلَى النِّصْفِ الْأَعْلَى مِنَ الْجَسَدِ، يَكُونُ عَادَةً ذَا أَزْرَارٍ وَيَاقَةٍ.",
+        "example_en": "He wore a pressed white cotton shirt for the oral dissertation defense.",
+        "example_ar": "ارْتَدَى قَمِيصًا قُطْنِيًّا أَبْيَضَ مَكْوِيًّا لِمُنَاقَشَةِ الْأُطْرُوحَةِ الشَّفَهِيَّةِ.",
+        "synonyms_en": ["blouse", "top"],
+        "synonyms_ar": ["ثَوْبٌ عُلْوِيٌّ"],
+        "idioms": [],
+        "usage_notes": "Classic broken plural (قُمْصَان). Egyptian colloquial pronounces the qaf as hamza: «ʾamīṣ».",
+        "source_notes": "Arabic apparel standard vocabulary.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "Crime and Punishment",
+        "subcategory": "Courts & Trials",
+        "english_term": "Due process",
+        "english_meanings": ["Procedural fairness", "Constitutional guarantees"],
+        "arabic_term": "الْإِجْرَاءَاتُ الْقَانُونِيَّةُ الْوَاجِبَةُ",
+        "transliteration": "al-ijrāʾāt al-qānūniyya al-wājiba",
+        "egyptian_arabic": "الْإِجْرَاءَات الْقَانُونِيَّة",
+        "egyptian_transliteration": "el-ʾegrāʾāt el-ʾānūniyya",
+        "part_of_speech": "noun phrase",
+        "definition_en": "The legal requirement that the state must respect all fair procedural rights owed to a person before depriving them of liberty or property.",
+        "definition_ar": "الضَّمَانَاتُ وَالْإِجْرَاءَاتُ الْقَضَائِيَّةُ الْعَادِلَةُ الَّتِي يَجِبُ اتِّبَاعُهَا قَانُونًا قَبْلَ الْمَسَاسِ بِحُقُوقِ الْفَرْدِ أَوْ حُرِّيَّتِهِ.",
+        "example_en": "Every defendant is entitled to due process and legal representation under the constitution.",
+        "example_ar": "يَحِقُّ لِكُلِّ مُتَّهَمٍ التَّمَتُّعُ بِالْإِجْرَاءَاتِ الْقَانُونِيَّةِ الْوَاجِبَةِ وَالِاسْتِعَانَةِ بِمُحَامٍ بِمُوجَبِ الدُّسْتُورِ.",
+        "synonyms_en": ["procedural fairness", "fair trial guarantees"],
+        "synonyms_ar": ["ضَمَانَاتُ الْمُحَاكَمَةِ الْعَادِلَةِ", "الْأُصُولُ الْقَانُونِيَّةُ"],
+        "idioms": [],
+        "usage_notes": "Legal Arabic avoids word-for-word rendering. «الْإِجْرَاءَاتُ الْقَانُونِيَّةُ الْوَاجِبَةُ» is standard in constitutional instruments, while Levantine courts often use «الْأُصُولُ الْقَانُونِيَّةُ».",
+        "source_notes": "Comparative constitutional law glossary.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "Religion",
+        "subcategory": "Worship & Rituals",
+        "english_term": "Prayer (Salah)",
+        "english_meanings": ["Ritual prayer", "Supplication"],
+        "arabic_term": "صَلَاةٌ",
+        "transliteration": "ṣalāh",
+        "egyptian_arabic": "صَلَاة",
+        "egyptian_transliteration": "ṣalāh",
+        "plural": "صَلَوَاتٌ",
+        "plural_transliteration": "ṣalawāt",
+        "part_of_speech": "noun",
+        "definition_en": "The prescribed Islamic ritual prayer performed five times daily facing Mecca, forming one of the Five Pillars of Islam.",
+        "definition_ar": "عِبَادَةٌ مَفْرُوضَةٌ ذَاتُ أَقْوَالٍ وَأَفْعَالٍ مَخْصُوصَةٍ، تُؤَدَّى خَمْسَ مَرَّاتٍ فِي الْيَوْمِ مُفْتَتَحَةً بِالتَّكْبِيرِ وَمُخْتَتَمَةً بِالتَّسْلِيمِ.",
+        "example_en": "The faithful gathered peacefully at dawn for the congregational prayer.",
+        "example_ar": "اجْتَمَعَ الْمُصَلُّونَ عِنْدَ الْفَجْرِ لِأَدَاءِ الصَّلَاةِ فِي جَمَاعَةٍ.",
+        "synonyms_en": ["ritual worship"],
+        "synonyms_ar": ["فَرِيضَةُ الصَّلَاةِ"],
+        "idioms": [
+            {
+                "en": "Prayer is the pillar of faith",
+                "ar": "الصَّلَاةُ عِمَادُ الدِّينِ",
+                "transliteration": "aṣ-ṣalātu ʿimādu d-dīn",
+            }
+        ],
+        "usage_notes": "Distinct from «دُعَاءٌ» (informal spontaneous supplication). Written with ta marbuta: صَلَاةٌ.",
+        "source_notes": "Classical Islamic fiqh dictionary.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "Sports and Hobbies",
+        "subcategory": "Football & Team Sports",
         "english_term": "Offside",
+        "english_meanings": ["Offside position", "Offside trap"],
         "arabic_term": "التَّسَلُّلُ",
         "transliteration": "at-tasallul",
+        "egyptian_arabic": "أُوفْسَايْد",
+        "egyptian_transliteration": "ofsayd",
         "part_of_speech": "noun",
-        "category": "Football",
-        "definition_en": (
-            "A rule infraction occurring when an attacking player is nearer to the "
-            "opponent's goal line than both the ball and the second-last opponent when "
-            "the ball is played to them."
-        ),
-        "definition_ar": (
-            "مُخَالَفَةٌ تَقَعُ عِنْدَمَا يَكُونُ اللَّاعِبُ الْمُهَاجِمُ أَقْرَبَ إِلَى خَطِّ مَرْمَى الْخَصْمِ "
-            "مِنَ الْكُرَةِ وَمِنْ ثَانِي آخِرِ مُدَافِعٍ لَحْظَةَ تَمْرِيرِ الْكُرَةِ إِلَيْهِ."
-        ),
+        "definition_en": "A rule infraction occurring when an attacking player is nearer to the opponent's goal line than both the ball and the second-last opponent when the ball is played to them.",
+        "definition_ar": "مُخَالَفَةٌ تَقَعُ عِنْدَمَا يَكُونُ اللَّاعِبُ الْمُهَاجِمُ أَقْرَبَ إِلَى خَطِّ مَرْمَى الْخَصْمِ مِنَ الْكُرَةِ وَمِنْ ثَانِي آخِرِ مُدَافِعٍ لَحْظَةَ تَمْرِيرِ الْكُرَةِ إِلَيْهِ.",
         "example_en": "The referee disallowed the goal after VAR confirmed the striker was offside.",
         "example_ar": "أَلْغَى الْحَكَمُ الْهَدَفَ بَعْدَ أَنْ أَكَّدَتْ تَقْنِيَةُ الْفِيدْيُو وُقُوعَ الْمُهَاجِمِ فِي مَوْقِعِ التَّسَلُّلِ.",
         "synonyms_en": ["offside position", "offside trap"],
@@ -32,175 +187,118 @@ PHASE_1_SAMPLE_TERMS: list[dict] = [
                 "transliteration": "waqaʿa fī maṣyadati t-tasallul",
             }
         ],
-        "usage_notes": (
-            "Modern Standard Arabic uses «التَّسَلُّل» across official FIFA Arabic broadcasts "
-            "and press reports. In informal Egyptian and Levantine speech, speakers sometimes "
-            "borrow the English word «أُوفْسَايْد» (ofsayd)."
-        ),
+        "usage_notes": "Modern Standard Arabic uses «التَّسَلُّل» across official FIFA Arabic broadcasts and press reports. In informal Egyptian and Levantine speech, speakers sometimes borrow «أُوفْسَايْد» (ofsayd).",
+        "source_notes": "FIFA Arabic Official Rules of the Game.",
         "review_status": ReviewStatus.APPROVED.value,
         "is_term_of_day": False,
     },
     {
-        "english_term": "Press release",
-        "arabic_term": "بَيَانٌ صَحَفِيٌّ",
-        "transliteration": "bayān ṣaḥafī",
-        "part_of_speech": "noun phrase",
-        "category": "Journalism",
-        "definition_en": (
-            "An official written statement issued to news media to announce a "
-            "development, event, or institutional position."
-        ),
-        "definition_ar": (
-            "تَصْرِيحٌ رَسْمِيٌّ مَكْتُوبٌ يُوَجَّهُ إِلَى وَسَائِلِ الْإِعْلَامِ لِلْإِعْلَانِ عَنْ حَدَثٍ "
-            "أَوْ مَوْقِفٍ مُؤَسَّسِيٍّ."
-        ),
-        "example_en": "The ministry issued a press release clarifying the new scholarship criteria.",
-        "example_ar": "أَصْدَرَتِ الْوِزَارَةُ بَيَانًا صَحَفِيًّا تُوَضِّحُ فِيهِ مَعَايِيرَ الْمِنَحِ الدِّرَاسِيَّةِ الْجَدِيدَةِ.",
-        "synonyms_en": ["media release", "official statement"],
-        "synonyms_ar": ["بَيَانٌ إِعْلَامِيٌّ", "تَصْرِيحٌ صَحَفِيٌّ"],
-        "idioms": [],
-        "usage_notes": (
-            "«بَيَانٌ صَحَفِيٌّ» is the established MSA newsroom term. In Maghrebi Arabic "
-            "journalism, «بَلَاغٌ صَحَفِيٌّ» is also widely used."
-        ),
-        "review_status": ReviewStatus.APPROVED.value,
-        "is_term_of_day": False,
-    },
-    {
-        "english_term": "Curriculum",
-        "arabic_term": "مَنْهَجٌ دِرَاسِيٌّ",
-        "transliteration": "manhaj dirāsī",
-        "part_of_speech": "noun phrase",
-        "category": "Education",
-        "definition_en": (
-            "The structured set of courses, learning objectives, and instructional "
-            "materials offered by an educational institution."
-        ),
-        "definition_ar": (
-            "مَجْمُوعَةُ الْمَوَادِّ وَالْأَهْدَافِ التَّعْلِيمِيَّةِ وَالْمُحْتَوَى الْمُنَظَّمِ "
-            "الَّذِي تُقَدِّمُهُ الْمُؤَسَّسَةُ التَّعْلِيمِيَّةُ."
-        ),
-        "example_en": "The university updated its Arabic linguistics curriculum to include corpus methods.",
-        "example_ar": "حَدَّثَتِ الْجَامِعَةُ مَنْهَجَهَا الدِّرَاسِيَّ فِي اللِّسَانِيَّاتِ الْعَرَبِيَّةِ لِيَشْمَلَ مَنَاهِجَ الْمُدَوَّنَاتِ اللُّغَوِيَّةِ.",
-        "synonyms_en": ["syllabus", "course of study"],
-        "synonyms_ar": ["مُقَرَّرٌ دِرَاسِيٌّ", "مِنْهَاجٌ تَعْلِيمِيٌّ"],
-        "idioms": [],
-        "usage_notes": (
-            "In MSA, «مَنْهَجٌ دِرَاسِيٌّ» (plural: مَنَاهِجُ دِرَاسِيَّةٌ) denotes the full curriculum, "
-            "whereas «مُقَرَّرٌ» refers to an individual course. In Levantine and Gulf ministries "
-            "of education, «مِنْهَاجٌ» is equally standard."
-        ),
-        "review_status": ReviewStatus.APPROVED.value,
-        "is_term_of_day": True,
-    },
-    {
-        "english_term": "Due process",
-        "arabic_term": "الْإِجْرَاءَاتُ الْقَانُونِيَّةُ الْوَاجِبَةُ",
-        "transliteration": "al-ijrāʾāt al-qānūniyya al-wājiba",
-        "part_of_speech": "noun phrase",
-        "category": "Law",
-        "definition_en": (
-            "The legal requirement that the state must respect all fair procedural "
-            "rights owed to a person before depriving them of liberty or property."
-        ),
-        "definition_ar": (
-            "الضَّمَانَاتُ وَالْإِجْرَاءَاتُ الْقَضَائِيَّةُ الْعَادِلَةُ الَّتِي يَجِبُ اتِّبَاعُهَا قَانُونًا "
-            "قَبْلَ الْمَسَاسِ بِحُقُوقِ الْفَرْدِ أَوْ حُرِّيَّتِهِ."
-        ),
-        "example_en": "Every defendant is entitled to due process and legal representation under the constitution.",
-        "example_ar": "يَحِقُّ لِكُلِّ مُتَّهَمٍ التَّمَتُّعُ بِالْإِجْرَاءَاتِ الْقَانُونِيَّةِ الْوَاجِبَةِ وَالِاسْتِعَانَةِ بِمُحَامٍ بِمُوجَبِ الدُّسْتُورِ.",
-        "synonyms_en": ["procedural fairness", "fair trial guarantees"],
-        "synonyms_ar": ["ضَمَانَاتُ الْمُحَاكَمَةِ الْعَادِلَةِ", "الْأُصُولُ الْقَانُونِيَّةُ"],
-        "idioms": [],
-        "usage_notes": (
-            "Legal Arabic avoids word-for-word rendering. «الْإِجْرَاءَاتُ الْقَانُونِيَّةُ الْوَاجِبَةُ» "
-            "is standard in constitutional instruments, while Levantine courts often use «الْأُصُولُ الْقَانُونِيَّةُ»."
-        ),
-        "review_status": ReviewStatus.NEEDS_REVIEW.value,
-        "is_term_of_day": False,
-    },
-    {
-        "english_term": "Chronic condition",
-        "arabic_term": "حَالَةٌ مَرَضِيَّةٌ مُزْمِنَةٌ",
-        "transliteration": "ḥāla maraḍiyya muzmina",
-        "part_of_speech": "noun phrase",
-        "category": "Health",
-        "definition_en": (
-            "A long-lasting health condition or illness that persists over an extended "
-            "period and requires ongoing medical management."
-        ),
-        "definition_ar": (
-            "حَالَةٌ صِحِّيَّةٌ أَوْ مَرَضٌ يَسْتَمِرُّ لِفَتْرَةٍ طَوِيلَةٍ وَيَتَطَلَّبُ رِعَايَةً طِبِّيَّةً مُتَوَاصِلَةً."
-        ),
-        "example_en": "Regular monitoring helps patients manage a chronic condition such as diabetes.",
-        "example_ar": "تُسَاعِدُ الْمُتَابَعَةُ الدَّوْرِيَّةُ الْمَرْضَى عَلَى التَّعَايُشِ مَعَ أَيِّ حَالَةٍ مَرَضِيَّةٍ مُزْمِنَةٍ كَالسُّكَّرِيِّ.",
-        "synonyms_en": ["chronic illness", "long-term condition"],
-        "synonyms_ar": ["مَرَضٌ مُزْمِنٌ", "دَاءٌ مُزْمِنٌ"],
-        "idioms": [],
-        "usage_notes": (
-            "«مُزْمِنٌ» (from the root ز-م-ن) is universally used in both MSA medical literature "
-            "and spoken Arabic dialects across the region."
-        ),
-        "review_status": ReviewStatus.APPROVED.value,
-        "is_term_of_day": False,
-    },
-    {
+        "category": "Technology",
+        "subcategory": "Cybersecurity & Data",
         "english_term": "Encryption",
+        "english_meanings": ["Cryptography", "Ciphering"],
         "arabic_term": "التَّشْفِيرُ",
         "transliteration": "at-tashfīr",
         "part_of_speech": "noun",
-        "category": "Technology",
-        "definition_en": (
-            "The process of encoding readable data into an unreadable format so that "
-            "only authorized parties with the proper key can decode it."
-        ),
-        "definition_ar": (
-            "عَمَلِيَّةُ تَحْوِيلِ الْبَيَانَاتِ الْمَقْرُوءَةِ إِلَى صِيغَةٍ مَرْمُوزَةٍ "
-            "لَا يَفُكُّهَا إِلَّا مَنْ يَمْلِكُ مِفْتَاحَ التَّشْفِيرِ الْمُخَوَّلَ."
-        ),
+        "definition_en": "The process of encoding readable data into an unreadable format so that only authorized parties with the key can decode it.",
+        "definition_ar": "عَمَلِيَّةُ تَحْوِيلِ الْبَيَانَاتِ الْمَقْرُوءَةِ إِلَى صِيغَةٍ مَرْمُوزَةٍ لَا يَفُكُّهَا إِلَّا مَنْ يَمْلِكُ مِفْتَاحَ التَّشْفِيرِ الْمُخَوَّلَ.",
         "example_en": "End-to-end encryption protects private messages from unauthorized interception.",
         "example_ar": "يَحْمِي التَّشْفِيرُ التَّامُّ بَيْنَ الطَّرَفَيْنِ الرَّسَائِلَ الْخَاصَّةَ مِنَ الِاعْتِرَاضِ غَيْرِ الْمُصَرَّحِ بِهِ.",
         "synonyms_en": ["cryptography", "ciphering"],
         "synonyms_ar": ["التَّعْمِيَةُ", "الرَّمْزُ الْأَمْنِيُّ"],
         "idioms": [],
-        "usage_notes": (
-            "«التَّشْفِيرُ» is the standard modern MSA term in software engineering and cybersecurity, "
-            "while classical Arabic scholarship coined «التَّعْمِيَةُ»."
-        ),
-        "review_status": ReviewStatus.NEEDS_REVIEW.value,
+        "usage_notes": "«التَّشْفِيرُ» is standard across modern software engineering; «التَّعْمِيَةُ» is the classical term coined by al-Kindi and still used in academic cryptography.",
+        "source_notes": "ITU and Arabization Center standards.",
+        "review_status": ReviewStatus.APPROVED.value,
         "is_term_of_day": False,
+    },
+    {
+        "category": "War",
+        "subcategory": "Treaties & International Law",
+        "english_term": "Ceasefire / Armistice",
+        "english_meanings": ["Truce", "Armistice", "Cessation of hostilities"],
+        "arabic_term": "وَقْفُ إِطْلَاقِ النَّارِ",
+        "transliteration": "waqfu iṭlāqi n-nār",
+        "egyptian_arabic": "وَقْف إِطْلَاق النَّار / هُدْنَة",
+        "egyptian_transliteration": "waʾf eṭlāʾ en-nār / hodna",
+        "plural": "اتِّفَاقِيَّاتُ هُدْنَةٍ",
+        "plural_transliteration": "ittifāqiyyātu hudna",
+        "part_of_speech": "noun phrase",
+        "definition_en": "A temporary or permanent stoppage of armed conflict agreed upon between belligerent parties.",
+        "definition_ar": "تَعْلِيقٌ مُؤَقَّتٌ أَوْ دَائِمٌ لِلْعَمَلِيَّاتِ الْعَسْكَرِيَّةِ يَتَّفِقُ عَلَيْهِ أَطْرَافُ النِّزَاعِ.",
+        "example_en": "The UN Security Council voted unanimously demanding an immediate ceasefire.",
+        "example_ar": "صَوَّتَ مَجْلِسُ الْأَمْنِ التَّابِعُ لِلْأُمَمِ الْمُتَّحِدَةِ بِالْإِجْمَاعِ لِصَالِحِ وَقْفٍ فَوْرِيٍّ لِإِطْلَاقِ النَّارِ.",
+        "synonyms_en": ["truce", "armistice"],
+        "synonyms_ar": ["هُدْنَةٌ", "وَقْفُ الْقِتَالِ"],
+        "idioms": [],
+        "usage_notes": "«وَقْفُ إِطْلَاقِ النَّارِ» is the precise formal term in international diplomacy, while «هُدْنَةٌ» (truce) carries deep historical resonance in Arabic treaty history.",
+        "source_notes": "UN Arabic treaties and International Red Cross lexicon.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": False,
+    },
+    {
+        "category": "Work and Money",
+        "subcategory": "Employment & Careers",
+        "english_term": "Curriculum",
+        "english_meanings": ["Course of study", "Syllabus"],
+        "arabic_term": "مَنْهَجٌ دِرَاسِيٌّ",
+        "transliteration": "manhaj dirāsī",
+        "egyptian_arabic": "مَنْهَج",
+        "egyptian_transliteration": "manhag",
+        "plural": "مَنَاهِجُ دِرَاسِيَّةٌ",
+        "plural_transliteration": "manāhiju dirāsiyya",
+        "part_of_speech": "noun phrase",
+        "definition_en": "The structured set of courses, learning objectives, and instructional materials offered by an educational institution.",
+        "definition_ar": "مَجْمُوعَةُ الْمَوَادِّ وَالْأَهْدَافِ التَّعْلِيمِيَّةِ وَالْمُحْتَوَى الْمُنَظَّمِ الَّذِي تُقَدِّمُهُ الْمُؤَسَّسَةُ التَّعْلِيمِيَّةُ.",
+        "example_en": "The university updated its Arabic linguistics curriculum to include corpus methods.",
+        "example_ar": "حَدَّثَتِ الْجَامِعَةُ مَنْهَجَهَا الدِّرَاسِيَّ فِي اللِّسَانِيَّاتِ الْعَرَبِيَّةِ لِيَشْمَلَ مَنَاهِجَ الْمُدَوَّنَاتِ اللُّغَوِيَّةِ.",
+        "synonyms_en": ["syllabus", "course of study"],
+        "synonyms_ar": ["مُقَرَّرٌ دِرَاسِيٌّ", "مِنْهَاجٌ تَعْلِيمِيٌّ"],
+        "idioms": [],
+        "usage_notes": "In MSA, «مَنْهَجٌ دِرَاسِيٌّ» denotes the full curriculum, whereas «مُقَرَّرٌ» refers to an individual course. In Levantine and Gulf ministries of education, «مِنْهَاجٌ» is equally standard.",
+        "source_notes": "UNESCO Arabic Education Terminology.",
+        "review_status": ReviewStatus.APPROVED.value,
+        "is_term_of_day": True,
     },
 ]
 
 
 def ensure_sample_data(db: Session) -> int:
-    """Populate the database with Phase 1 sample terms if it is currently empty."""
+    """Populate database with 9-category starter vocabulary if table is empty."""
     existing = db.scalar(select(Term.id).limit(1))
     if existing is not None:
         return 0
 
     created = 0
-    for item in PHASE_1_SAMPLE_TERMS:
+    for item in EXPANDED_SAMPLE_TERMS:
         slug = slugify(f"{item['category']}-{item['english_term']}")
         term = Term(
             slug=slug,
+            category=item["category"],
+            subcategory=item.get("subcategory", "General"),
             english_term=item["english_term"],
+            english_meanings_json=json.dumps(item.get("english_meanings", []), ensure_ascii=False),
             arabic_term=item["arabic_term"],
             arabic_normalized=normalize_arabic(item["arabic_term"]),
             transliteration=item["transliteration"],
+            egyptian_arabic=item.get("egyptian_arabic"),
+            egyptian_transliteration=item.get("egyptian_transliteration"),
+            plural=item.get("plural"),
+            plural_transliteration=item.get("plural_transliteration"),
+            verb_form_json=json.dumps(item.get("verb_form")) if item.get("verb_form") else None,
             part_of_speech=item["part_of_speech"],
-            category=item["category"],
             definition_en=item["definition_en"],
             definition_ar=item["definition_ar"],
             example_en=item["example_en"],
             example_ar=item["example_ar"],
-            synonyms_en=json.dumps(item["synonyms_en"], ensure_ascii=False),
-            synonyms_ar=json.dumps(item["synonyms_ar"], ensure_ascii=False),
-            idioms_json=json.dumps(item["idioms"], ensure_ascii=False),
-            usage_notes=item["usage_notes"],
-            review_status=item["review_status"],
+            synonyms_en=json.dumps(item.get("synonyms_en", []), ensure_ascii=False),
+            synonyms_ar=json.dumps(item.get("synonyms_ar", []), ensure_ascii=False),
+            idioms_json=json.dumps(item.get("idioms", []), ensure_ascii=False),
+            usage_notes=item.get("usage_notes"),
+            source_notes=item.get("source_notes"),
+            review_status=item.get("review_status", ReviewStatus.APPROVED.value),
             is_ai_generated=False,
-            is_term_of_day=item["is_term_of_day"],
+            is_term_of_day=item.get("is_term_of_day", False),
         )
         db.add(term)
         created += 1

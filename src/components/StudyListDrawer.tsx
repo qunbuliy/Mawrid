@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Bookmark, Search, Square, Trash2, Volume2, X } from 'lucide-react';
+import { Bookmark, MessageCircle, Search, Square, Trash2, Volume2, X } from 'lucide-react';
 import { CATEGORY_LIST } from '../data/glossaryData.ts';
 import { UIStrings } from '../data/i18n.ts';
 import { CategoryName, TermEntry } from '../types/glossary.ts';
@@ -43,6 +43,43 @@ export function StudyListDrawer({
     });
   }, [savedTerms, filterCat, query]);
 
+  function handleShareListWhatsApp() {
+    if (savedTerms.length === 0) return;
+    const lines = [
+      `*Mawrid Personal Study List (${savedTerms.length} terms)*`,
+      '',
+    ];
+    filtered.slice(0, 20).forEach((item, idx) => {
+      let line = `${idx + 1}. *${item.arabic_term}* (${item.transliteration}) — ${item.english_term}`;
+      if (item.egyptian_arabic) {
+        line += ` [🇪🇬 ${item.egyptian_arabic}]`;
+      }
+      lines.push(line);
+    });
+    if (filtered.length > 20) {
+      lines.push(`... and ${filtered.length - 20} more terms.`);
+    }
+    lines.push('');
+    lines.push('Study with Mawrid Arabic Terminology Studio');
+
+    const text = encodeURIComponent(lines.join('\n'));
+    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
+  }
+
+  function handleShareSingleWhatsApp(term: TermEntry) {
+    const lines = [
+      `*Mawrid Arabic: ${term.english_term}*`,
+      `📖 *${term.arabic_term}* (${term.transliteration})`,
+      `📁 ${term.category} · ${term.subcategory || 'General'}`,
+      term.egyptian_arabic ? `🇪🇬 Egyptian: ${term.egyptian_arabic}` : '',
+      `💬 ${term.example_ar}`,
+      `"${term.example_en}"`,
+    ].filter(Boolean);
+
+    const text = encodeURIComponent(lines.join('\n'));
+    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
+  }
+
   if (!open) return null;
 
   return (
@@ -56,6 +93,7 @@ export function StudyListDrawer({
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end"
     >
       <div className="w-full max-w-lg h-full bg-[#FAF9F6] dark:bg-[#121517] border-s border-[#E5E3DC] dark:border-[#2C3338] flex flex-col shadow-2xl">
+        {/* Header */}
         <div className="p-5 sm:p-6 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21] flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
@@ -79,6 +117,23 @@ export function StudyListDrawer({
           </button>
         </div>
 
+        {/* WhatsApp Share Study List Button */}
+        {savedTerms.length > 0 && (
+          <div className="px-5 py-3 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6] dark:bg-[#121517] flex items-center justify-between">
+            <span className="text-xs text-[#687377] dark:text-[#939CA3]">
+              {filtered.length} terms in review
+            </span>
+            <button
+              type="button"
+              onClick={handleShareListWhatsApp}
+              className="text-xs font-semibold text-[#25D366] hover:underline inline-flex items-center gap-1.5"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{t.shareWhatsAppStudy}</span>
+            </button>
+          </div>
+        )}
+
         {/* Search & Category filter */}
         {savedTerms.length > 0 && (
           <div className="p-4 border-b border-[#E5E3DC] dark:border-[#2C3338] space-y-3 bg-white/70 dark:bg-[#1A1E21]/70">
@@ -93,7 +148,7 @@ export function StudyListDrawer({
               />
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
               <button
                 type="button"
                 onClick={() => setFilterCat('')}
@@ -149,7 +204,7 @@ export function StudyListDrawer({
                       className="text-start flex-1 group"
                     >
                       <span className="text-xs text-[#687377] dark:text-[#939CA3]">
-                        {item.category} · {item.part_of_speech}
+                        {item.category} {item.subcategory ? `· ${item.subcategory}` : ''} · {item.part_of_speech}
                       </span>
                       <p
                         className="font-arabic text-xl font-semibold text-[#0F4C5C] dark:text-[#2DD4BF] mt-0.5"
@@ -163,6 +218,12 @@ export function StudyListDrawer({
                           · {item.transliteration}
                         </span>
                       </p>
+
+                      {item.egyptian_arabic && (
+                        <p className="text-xs text-[#0F4C5C] dark:text-[#2DD4BF] font-medium mt-1">
+                          🇪🇬 {item.egyptian_arabic}
+                        </p>
+                      )}
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -170,7 +231,7 @@ export function StudyListDrawer({
                         type="button"
                         onClick={() => onSpeak(item.arabic_term, speakKey)}
                         aria-label={isSpeaking ? t.stopAudio : t.listenTerm}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] hover:border-[#0F4C5C]"
+                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] hover:border-[#0F4C5C]"
                       >
                         {isSpeaking ? (
                           <Square className="w-3.5 h-3.5" />
@@ -181,12 +242,21 @@ export function StudyListDrawer({
 
                       <button
                         type="button"
+                        onClick={() => handleShareSingleWhatsApp(item)}
+                        aria-label="Share term via WhatsApp"
+                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] text-[#25D366] hover:bg-[#25D366]/10"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => onRemove(item)}
                         aria-label={`${t.removeTerm} ${item.english_term}`}
                         title={t.removeTerm}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] text-[#687377] hover:text-red-600 dark:hover:text-red-400"
+                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] text-[#687377] hover:text-red-600 dark:hover:text-red-400"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>

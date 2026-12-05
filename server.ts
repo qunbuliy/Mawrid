@@ -3,26 +3,47 @@ import express, { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  deleteTerm,
+  exportDatabase,
+  findDuplicates,
+  getDatabase,
+  getDatabaseStats,
+  getTermById,
+  importTerms,
+  insertTerm,
+  queryTerms,
+  updateTerm,
+} from './src/server/db.ts';
+import { CategoryName, ReviewStatus, TermEntry } from './src/types/glossary.ts';
+import { normalizeArabic } from './src/utils/arabic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_MODEL = 'gemini-2.5-flash';
+const ADMIN_SECRET = process.env.ADMIN_SECRET || 'mawrid2026';
 
-const VALID_CATEGORIES = [
-  'Football',
-  'Journalism',
-  'Education',
-  'Law',
-  'Health',
+const VALID_CATEGORIES: CategoryName[] = [
+  'City and Transportation',
+  'Basic Verbs',
+  'Clothing',
+  'Crime and Punishment',
+  'Religion',
+  'Sports and Hobbies',
   'Technology',
-] as const;
+  'War',
+  'Work and Money',
+];
 
-// Simple sliding-window rate limiter per IP for AI endpoints
+// Initialize database on startup
+getDatabase();
+
+// Rate limiter per IP for AI endpoints
 const rateBuckets = new Map<string, number[]>();
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 20;
+const RATE_MAX_REQUESTS = 25;
 
 function checkRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -51,26 +72,201 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-function slugify(category: string, englishTerm: string): string {
-  return `${category}-${englishTerm}`
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
 async function createServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
+  // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok' });
+    res.json({ status: 'ok', version: '2.0.0' });
   });
 
+  // Admin verification
+  app.post('/api/admin/verify', (req: Request, res: Response) => {
+    const password = String(req.body?.password || '');
+    if (password === ADMIN_SECRET) {
+      res.json({ success: true });
+    } else {
+      res.status(401).json({ error: 'Incorrect admin passcode.' });
+    }
+  });
+
+  // Database stats
+  app.get('/api/stats', (_req: Request, res: Response) => {
+    try {
+      const stats = getDatabaseStats();
+      res.json(stats);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Query terms with full filters & pagination
+  app.get('/api/terms', (req: Request, res: Response) => {
+    try {
+      const queryParam = req.query.query || req.query.q;
+      const {
+        category,
+        subcategory,
+        partOfSpeech,
+        reviewStatus,
+        hasEgyptian,
+        hasPlural,
+        hasVerbForm,
+        page,
+        limit,
+        sortBy,
+        sortOrder,
+      } = req.query;
+
+      const result = queryTerms({
+        query: queryParam ? String(queryParam) : undefined,
+        category: category ? String(category) : undefined,
+        subcategory: subcategory ? String(subcategory) : undefined,
+        partOfSpeech: partOfSpeech ? String(partOfSpeech) : undefined,
+        reviewStatus: reviewStatus ? String(reviewStatus) : undefined,
+        hasEgyptian: hasEgyptian === 'true',
+        hasPlural: hasPlural === 'true',
+        hasVerbForm: hasVerbForm === 'true',
+        page: page ? Number(page) : 1,
+        limit: limit ? Number(limit) : 12,
+        sortBy: (sortBy as any) || 'created',
+        sortOrder: (sortOrder as any) || 'desc',
+      });
+
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Get single term by ID
+  app.get('/api/terms/:id', (req: Request, res: Response) => {
+    const term = getTermById(req.params.id);
+    if (!term) {
+      res.status(404).json({ error: 'Term not found.' });
+      return;
+    }
+    res.json(term);
+  });
+
+  // Create new term
+  app.post('/api/terms', (req: Request, res: Response) => {
+    try {
+      const body = req.body;
+      if (!body.english_term || !body.arabic_term) {
+        res.status(400).json({ error: 'English term and Arabic term are required.' });
+        return;
+      }
+
+      // Check duplicates
+      const dups = findDuplicates(body.english_term, body.arabic_term);
+      if (dups.length > 0 && !body.allowDuplicate) {
+        res.status(409).json({
+          error: 'A term with this English term or Arabic form already exists.',
+          existingTerm: dups[0],
+        });
+        return;
+      }
+
+      const created = insertTerm(body);
+      res.status(201).json(created);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Update term
+  app.put('/api/terms/:id', (req: Request, res: Response) => {
+    try {
+      const updated = updateTerm(req.params.id, req.body);
+      if (!updated) {
+        res.status(404).json({ error: 'Term not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Delete term
+  app.delete('/api/terms/:id', (req: Request, res: Response) => {
+    try {
+      deleteTerm(req.params.id);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Quick review status update
+  app.post('/api/terms/:id/status', (req: Request, res: Response) => {
+    try {
+      const status = req.body?.status as ReviewStatus;
+      if (!['approved', 'needs_review', 'flagged'].includes(status)) {
+        res.status(400).json({ error: 'Invalid status value.' });
+        return;
+      }
+      const updated = updateTerm(req.params.id, { review_status: status });
+      if (!updated) {
+        res.status(404).json({ error: 'Term not found.' });
+        return;
+      }
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Import batch endpoint
+  app.post('/api/import', (req: Request, res: Response) => {
+    try {
+      const items = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (items.length === 0) {
+        res.status(400).json({ error: 'No items provided for import.' });
+        return;
+      }
+
+      const options = {
+        updateDuplicates: Boolean(req.body?.updateDuplicates),
+        defaultStatus: req.body?.defaultStatus || 'needs_review',
+      };
+
+      const report = importTerms(items, options);
+      res.json(report);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Export endpoint
+  app.get('/api/export', (req: Request, res: Response) => {
+    try {
+      const format = (req.query.format as 'json' | 'csv') || 'json';
+      const category = req.query.category ? String(req.query.category) : undefined;
+      const data = exportDatabase(format, category);
+
+      if (format === 'csv') {
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="mawrid_glossary.csv"');
+        res.send(data);
+      } else {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', 'attachment; filename="mawrid_glossary.json"');
+        res.send(data);
+      }
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Generate term with Gemini AI across all 9 categories
   app.post('/api/generate-term', async (req: Request, res: Response) => {
     const clientIp = req.ip || 'unknown';
     if (!checkRateLimit(clientIp)) {
       res.status(429).json({
-        error: 'Too many AI requests in a short window. Please wait a minute and try again.',
+        error: 'Too many AI requests. Please wait a minute and try again.',
       });
       return;
     }
@@ -82,10 +278,17 @@ async function createServer() {
         ? req.body.category
         : '';
 
-    if (!query || query.length > 120) {
+    if (!query || query.length > 150) {
       res.status(400).json({
-        error: 'Please enter a valid term or phrase (1–120 characters) to generate.',
+        error: 'Please enter a valid term or phrase (1–150 characters) to generate.',
       });
+      return;
+    }
+
+    // Check duplicate in SQLite first
+    const dups = findDuplicates(query, query);
+    if (dups.length > 0) {
+      res.json({ term: dups[0], fromDatabase: true });
       return;
     }
 
@@ -99,29 +302,50 @@ async function createServer() {
     }
 
     try {
+      const prompt = `Create a high-precision, scholarly bilingual English-to-Arabic terminology entry for: "${query}".
+${requestedCategory ? `Assign to category: "${requestedCategory}".` : 'Select the single best category from: City and Transportation, Basic Verbs, Clothing, Crime and Punishment, Religion, Sports and Hobbies, Technology, War, Work and Money.'}`;
+
       const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
-        contents: `Create a high-precision bilingual English-to-Arabic terminology entry for the query: "${query}".${
-          requestedCategory ? ` Assign it to the category "${requestedCategory}".` : ''
-        }`,
+        contents: prompt,
         config: {
-          systemInstruction: `You are an expert English-Arabic terminologist and lexicographer specializing in Modern Standard Arabic (MSA).
+          systemInstruction: `You are an expert English-Arabic terminologist, dialectologist, and lexicographer specializing in Modern Standard Arabic (MSA) and Egyptian Arabic.
 Rules:
-1. Choose the most accurate, established Modern Standard Arabic equivalent translated by meaning and domain context — never literal word-for-word calques unless established.
-2. Provide FULL Arabic diacritics (tashkeel / harakat) on arabic_term, definition_ar, example_ar, synonyms_ar, and any idioms.
-3. Choose the single best matching category from: Football, Journalism, Education, Law, Health, Technology.
-4. NEVER invent idioms. Only include an idiom if a genuine, well-established Arabic idiom exists; otherwise return an empty array [].
-5. In usage_notes, explain MSA usage and note any common regional dialect equivalents (Egyptian, Levantine, Gulf, or Maghrebi) where relevant.
-6. Provide clean academic Latin transliteration (ALA-LC style or clear standard phonetic).`,
+1. Always use established Modern Standard Arabic, translated by meaning and domain context.
+2. Provide FULL Arabic diacritics (tashkeel/harakat) on arabic_term, definition_ar, example_ar, and egyptian_arabic.
+3. Category MUST be one of: "City and Transportation", "Basic Verbs", "Clothing", "Crime and Punishment", "Religion", "Sports and Hobbies", "Technology", "War", "Work and Money".
+4. Provide a realistic, organized subcategory (e.g. Public Transit, Everyday Wear, Courts & Trials, Software & Computing, etc.).
+5. Include Egyptian Arabic colloquial equivalent (العامية المصرية) and its phonetic transliteration if commonly used.
+6. For nouns, provide the broken/sound plural (الجمع) and its transliteration if applicable.
+7. For verbs, provide the verb_form object with past (الماضي), present (المضارع), masdar (المصدر), and form_number (e.g. Form I, Form II, etc.).
+8. In usage_notes, detail MSA usage vs dialects (Egyptian, Levantine, Gulf, Maghrebi).`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               english_term: { type: Type.STRING },
+              english_meanings: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
               arabic_term: { type: Type.STRING },
               transliteration: { type: Type.STRING },
+              egyptian_arabic: { type: Type.STRING },
+              egyptian_transliteration: { type: Type.STRING },
+              plural: { type: Type.STRING },
+              plural_transliteration: { type: Type.STRING },
+              verb_form: {
+                type: Type.OBJECT,
+                properties: {
+                  past: { type: Type.STRING },
+                  present: { type: Type.STRING },
+                  masdar: { type: Type.STRING },
+                  form_number: { type: Type.STRING },
+                },
+              },
               part_of_speech: { type: Type.STRING },
               category: { type: Type.STRING },
+              subcategory: { type: Type.STRING },
               definition_en: { type: Type.STRING },
               definition_ar: { type: Type.STRING },
               example_en: { type: Type.STRING },
@@ -170,44 +394,39 @@ Rules:
       }
 
       const parsed = JSON.parse(rawText);
-      const validCat = (VALID_CATEGORIES as readonly string[]).includes(parsed.category)
-        ? parsed.category
-        : requestedCategory || 'Education';
+      const validCat: CategoryName = (VALID_CATEGORIES as readonly string[]).includes(parsed.category)
+        ? (parsed.category as CategoryName)
+        : (requestedCategory as CategoryName) || 'Work and Money';
 
-      const term = {
-        id: `ai-${Date.now()}`,
-        slug: slugify(validCat, String(parsed.english_term || query)),
-        english_term: String(parsed.english_term || query).trim(),
-        arabic_term: String(parsed.arabic_term || '').trim(),
-        transliteration: String(parsed.transliteration || '').trim(),
-        part_of_speech: String(parsed.part_of_speech || 'noun').trim(),
+      const inserted = insertTerm({
         category: validCat,
+        subcategory: parsed.subcategory || 'General',
+        english_term: (parsed.english_term || query).trim(),
+        english_meanings: Array.isArray(parsed.english_meanings) ? parsed.english_meanings : [],
+        arabic_term: (parsed.arabic_term || '').trim(),
+        transliteration: (parsed.transliteration || '').trim(),
+        egyptian_arabic: parsed.egyptian_arabic ? String(parsed.egyptian_arabic).trim() : undefined,
+        egyptian_transliteration: parsed.egyptian_transliteration ? String(parsed.egyptian_transliteration).trim() : undefined,
+        plural: parsed.plural ? String(parsed.plural).trim() : undefined,
+        plural_transliteration: parsed.plural_transliteration ? String(parsed.plural_transliteration).trim() : undefined,
+        verb_form: parsed.verb_form && typeof parsed.verb_form === 'object' ? parsed.verb_form : undefined,
+        part_of_speech: String(parsed.part_of_speech || 'noun').trim(),
         definition_en: String(parsed.definition_en || '').trim(),
         definition_ar: String(parsed.definition_ar || '').trim(),
         example_en: String(parsed.example_en || '').trim(),
         example_ar: String(parsed.example_ar || '').trim(),
-        synonyms_en: Array.isArray(parsed.synonyms_en)
-          ? parsed.synonyms_en.map(String).filter(Boolean)
-          : [],
-        synonyms_ar: Array.isArray(parsed.synonyms_ar)
-          ? parsed.synonyms_ar.map(String).filter(Boolean)
-          : [],
+        synonyms_en: Array.isArray(parsed.synonyms_en) ? parsed.synonyms_en.map(String).filter(Boolean) : [],
+        synonyms_ar: Array.isArray(parsed.synonyms_ar) ? parsed.synonyms_ar.map(String).filter(Boolean) : [],
         idioms: Array.isArray(parsed.idioms)
-          ? parsed.idioms.filter((i: { en?: string; ar?: string }) => i?.en && i?.ar)
+          ? parsed.idioms.filter((i: any) => i?.en && i?.ar)
           : [],
         usage_notes: String(parsed.usage_notes || '').trim(),
-        review_status: 'needs_review' as const,
+        source_notes: 'Generated via Gemini AI - marked for review.',
+        review_status: 'needs_review',
         is_ai_generated: true,
-      };
+      });
 
-      if (!term.arabic_term || !term.definition_en || !term.example_ar) {
-        res.status(502).json({
-          error: 'Generated entry was incomplete. Please try refining your search phrase.',
-        });
-        return;
-      }
-
-      res.json({ term });
+      res.json({ term: inserted });
     } catch (error) {
       console.error('Error generating term with Gemini:', error);
       res.status(500).json({
@@ -216,6 +435,7 @@ Rules:
     }
   });
 
+  // AI Tutor with SQLite grounding
   app.post('/api/tutor', async (req: Request, res: Response) => {
     const clientIp = req.ip || 'unknown';
     if (!checkRateLimit(clientIp)) {
@@ -227,9 +447,6 @@ Rules:
 
     const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
     const lang = typeof req.body?.lang === 'string' ? req.body.lang : 'en';
-    const glossaryMatches = Array.isArray(req.body?.glossaryMatches)
-      ? req.body.glossaryMatches.slice(0, 5)
-      : [];
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
 
     if (!message || message.length > 1000) {
@@ -238,6 +455,12 @@ Rules:
       });
       return;
     }
+
+    // Ground from SQLite database
+    const dbMatches = queryTerms({
+      query: message,
+      limit: 6,
+    }).terms;
 
     const ai = getGeminiClient();
     if (!ai) {
@@ -249,9 +472,25 @@ Rules:
     }
 
     const glossaryContext =
-      glossaryMatches.length > 0
-        ? `Relevant glossary entries found:\n${JSON.stringify(glossaryMatches, null, 2)}`
-        : 'No exact matching entries were found in the local starter glossary.';
+      dbMatches.length > 0
+        ? `Relevant entries from Mawrid database:\n${JSON.stringify(
+            dbMatches.map((t) => ({
+              english_term: t.english_term,
+              arabic_term: t.arabic_term,
+              transliteration: t.transliteration,
+              egyptian_arabic: t.egyptian_arabic,
+              plural: t.plural,
+              verb_form: t.verb_form,
+              category: t.category,
+              subcategory: t.subcategory,
+              definition_en: t.definition_en,
+              example_ar: t.example_ar,
+              usage_notes: t.usage_notes,
+            })),
+            null,
+            2
+          )}`
+        : 'No exact matches found in the local Mawrid database.';
 
     const conversationSummary = history
       .map((item: { role?: string; content?: string }) =>
@@ -268,14 +507,14 @@ ${conversationSummary ? `Recent conversation:\n${conversationSummary}\n\n` : ''}
         model: GEMINI_MODEL,
         contents: prompt,
         config: {
-          systemInstruction: `You are an expert Arabic language tutor and bilingual English-Arabic terminologist.
+          systemInstruction: `You are the Mawrid Arabic Study Assistant — an expert in Arabic linguistics, Modern Standard Arabic (Fusha), and Egyptian colloquial Arabic.
 Guidelines:
-- Always check the provided "Relevant glossary entries found" first.
-- If your answer relies on those glossary entries, set fromGlossary to true and list the English or Arabic terms referenced in referencedTerms.
-- If the user asks about something not present in the provided glossary entries, set fromGlossary to false and politely state clearly in your answer that this explanation comes from general Arabic linguistic knowledge rather than the curated glossary.
-- Explain Arabic grammar (roots, morphological patterns/awzan, idafa, i'rab), nuances between Modern Standard Arabic (Fusha) and major regional dialects (Egyptian, Levantine, Gulf, Maghrebi), and give natural vocalized Arabic examples with full tashkeel and transliteration.
-- Respond primarily in the student's preferred UI language (${lang}) while keeping Arabic examples vocalized and clear.
-- Keep responses concise, structured, and encouraging.`,
+1. Always check the provided "Relevant entries from Mawrid database" first.
+2. If your answer relies on those entries, set fromGlossary to true and list the terms in referencedTerms.
+3. If the question asks about something not in the database, set fromGlossary to false and politely mention that this explanation comes from general Arabic linguistic knowledge rather than the database.
+4. Explain roots, morphology (wazn), verb patterns, plural forms, and differences between MSA and Egyptian or other dialects.
+5. Provide vocalized Arabic with full tashkeel and clear transliteration.
+6. Answer primarily in the student's language (${lang}).`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -313,6 +552,7 @@ Guidelines:
     }
   });
 
+  // Serve Frontend
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -329,7 +569,7 @@ Guidelines:
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server listening on http://localhost:${PORT}`);
+    console.log(`Mawrid Terminology Studio listening on http://localhost:${PORT}`);
   });
 }
 

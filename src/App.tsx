@@ -4,29 +4,35 @@ import {
   Bookmark,
   BookmarkCheck,
   BookOpen,
+  Briefcase,
+  Car,
   ChevronLeft,
   ChevronRight,
   Cpu,
-  GraduationCap,
-  HeartPulse,
+  Database,
+  Filter,
   Loader2,
   Menu,
   MessageSquare,
   Moon,
-  Newspaper,
   Scale,
   Search,
+  Shield,
+  Shirt,
   Sparkles,
   Square,
   Sun,
   Trophy,
   Volume2,
+  Zap,
 } from 'lucide-react';
+import { AdminDashboardModal } from './components/AdminDashboardModal.tsx';
 import { AiTutorPanel } from './components/AiTutorPanel.tsx';
 import { StudyListDrawer } from './components/StudyListDrawer.tsx';
 import { TermCard } from './components/TermCard.tsx';
 import { TermDetailModal } from './components/TermDetailModal.tsx';
 import { CATEGORY_LIST, STARTER_TERMS } from './data/glossaryData.ts';
+import { ALL_SOURCE_EXPANDED_TERMS } from './data/sourceVocabulary.ts';
 import { UI_STRINGS } from './data/i18n.ts';
 import { CategoryName, InterfaceLang, TermEntry } from './types/glossary.ts';
 import { normalizeArabic } from './utils/arabic.ts';
@@ -35,17 +41,19 @@ import { speakArabic, stopArabicSpeech } from './utils/speech.ts';
 const THEME_KEY = 'mawrid_theme';
 const LANG_KEY = 'mawrid_lang';
 const STUDY_LIST_KEY = 'mawrid_study_list_v1';
-const AI_TERMS_KEY = 'mawrid_ai_terms_v1';
 const RECENT_KEY = 'mawrid_recent_terms_v1';
 const PAGE_SIZE = 12;
 
 const CATEGORY_ICONS: Record<CategoryName, typeof Trophy> = {
-  Football: Trophy,
-  Journalism: Newspaper,
-  Education: GraduationCap,
-  Law: Scale,
-  Health: HeartPulse,
-  Technology: Cpu,
+  'City and Transportation': Car,
+  'Basic Verbs': Zap,
+  'Clothing': Shirt,
+  'Crime and Punishment': Scale,
+  'Religion': BookOpen,
+  'Sports and Hobbies': Trophy,
+  'Technology': Cpu,
+  'War': Shield,
+  'Work and Money': Briefcase,
 };
 
 function loadStoredList<T>(key: string, fallback: T): T {
@@ -73,9 +81,9 @@ export default function App() {
     return saved in UI_STRINGS ? saved : 'en';
   });
 
-  const [aiTerms, setAiTerms] = useState<TermEntry[]>(() =>
-    loadStoredList<TermEntry[]>(AI_TERMS_KEY, [])
-  );
+  // Database terms fetched from SQLite backend (with fallback to starter terms)
+  const [dbTerms, setDbTerms] = useState<TermEntry[]>(STARTER_TERMS);
+  const [loadingDb, setLoadingDb] = useState(false);
 
   const [savedIds, setSavedIds] = useState<string[]>(() =>
     loadStoredList<string[]>(STUDY_LIST_KEY, [])
@@ -87,11 +95,16 @@ export default function App() {
 
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryName | ''>('');
+  const [activeSubcategory, setActiveSubcategory] = useState<string>('');
+  const [attributeFilter, setAttributeFilter] = useState<
+    'all' | 'egyptian' | 'plural' | 'verb' | 'needs_review'
+  >('all');
   const [page, setPage] = useState(1);
 
   const [selectedTerm, setSelectedTerm] = useState<TermEntry | null>(null);
   const [studyOpen, setStudyOpen] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [speakingId, setSpeakingId] = useState<string | null>(null);
@@ -103,12 +116,34 @@ export default function App() {
 
   const t = UI_STRINGS[lang];
 
+  // Fetch full terms collection from SQLite backend
+  async function loadDatabaseTerms() {
+    setLoadingDb(true);
+    try {
+      const res = await fetch('/api/terms?limit=3000');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.terms) && data.terms.length > 0) {
+          setDbTerms(data.terms);
+        }
+      }
+    } catch {
+      // Keep STARTER_TERMS on fetch failure
+    } finally {
+      setLoadingDb(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadDatabaseTerms();
+  }, []);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     try {
       localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [dark]);
 
@@ -118,7 +153,7 @@ export default function App() {
     try {
       localStorage.setItem(LANG_KEY, JSON.stringify(lang));
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [lang, t.dir]);
 
@@ -129,14 +164,6 @@ export default function App() {
       // ignore
     }
   }, [savedIds]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(AI_TERMS_KEY, JSON.stringify(aiTerms));
-    } catch {
-      // ignore
-    }
-  }, [aiTerms]);
 
   useEffect(() => {
     try {
@@ -152,6 +179,7 @@ export default function App() {
         setSelectedTerm(null);
         setStudyOpen(false);
         setTutorOpen(false);
+        setAdminOpen(false);
         setMobileMenuOpen(false);
       }
     };
@@ -165,7 +193,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const allTerms = useMemo(() => [...aiTerms, ...STARTER_TERMS], [aiTerms]);
+  const allTerms = dbTerms;
 
   const termOfDay = useMemo(
     () => allTerms.find((item) => item.is_term_of_day) ?? allTerms[0],
@@ -180,22 +208,46 @@ export default function App() {
     return map;
   }, [allTerms]);
 
+  // Current category metadata for subcategories
+  const currentCatMeta = useMemo(
+    () => CATEGORY_LIST.find((c) => c.name === activeCategory),
+    [activeCategory]
+  );
+
   const filteredTerms = useMemo(() => {
     const q = query.trim().toLowerCase();
     const qAr = normalizeArabic(query);
+
     return allTerms.filter((item) => {
+      // Discipline filter
       if (activeCategory && item.category !== activeCategory) return false;
+
+      // Subcategory filter
+      if (activeSubcategory && item.subcategory !== activeSubcategory) return false;
+
+      // Attribute filters
+      if (attributeFilter === 'egyptian' && !item.egyptian_arabic) return false;
+      if (attributeFilter === 'plural' && !item.plural) return false;
+      if (attributeFilter === 'verb' && !item.verb_form) return false;
+      if (attributeFilter === 'needs_review' && item.review_status === 'approved') return false;
+
+      // Text query match
       if (!q) return true;
       return (
         item.english_term.toLowerCase().includes(q) ||
         item.transliteration.toLowerCase().includes(q) ||
         item.definition_en.toLowerCase().includes(q) ||
+        (item.subcategory && item.subcategory.toLowerCase().includes(q)) ||
+        (item.egyptian_arabic && item.egyptian_arabic.includes(q)) ||
         (qAr.length > 0 &&
           (normalizeArabic(item.arabic_term).includes(qAr) ||
-            normalizeArabic(item.definition_ar).includes(qAr)))
+            (item.plural && normalizeArabic(item.plural).includes(qAr)) ||
+            normalizeArabic(item.definition_ar).includes(qAr) ||
+            (item.egyptian_arabic &&
+              normalizeArabic(item.egyptian_arabic).includes(qAr))))
       );
     });
-  }, [allTerms, query, activeCategory]);
+  }, [allTerms, query, activeCategory, activeSubcategory, attributeFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredTerms.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -222,6 +274,7 @@ export default function App() {
 
   function handleSelectCategory(cat: CategoryName | '') {
     setActiveCategory((prev) => (prev === cat ? '' : cat));
+    setActiveSubcategory('');
     setPage(1);
     setGenerateError(null);
   }
@@ -298,14 +351,7 @@ export default function App() {
       }
 
       const newTerm = data.term as TermEntry;
-      const duplicate = allTerms.some(
-        (item) =>
-          item.slug === newTerm.slug ||
-          item.english_term.toLowerCase() === newTerm.english_term.toLowerCase()
-      );
-      if (!duplicate) {
-        setAiTerms((prev) => [newTerm, ...prev]);
-      }
+      setDbTerms((prev) => [newTerm, ...prev]);
       setToast(t.toastGenerated);
       handleInspectTerm(newTerm);
     } catch (err) {
@@ -322,7 +368,7 @@ export default function App() {
       {/* Sticky Header */}
       <header className="sticky top-0 z-40 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6]/95 dark:bg-[#121517]/95 backdrop-blur-sm">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Brand Wordmark */}
+          {/* Brand Wordmark */}
           <a
             href="#top"
             className="flex items-baseline gap-2.5 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
@@ -336,7 +382,7 @@ export default function App() {
             </span>
           </a>
 
-          {/* Zone 2: Clean Single-Line Nav Links */}
+          {/* Primary Nav Links */}
           <nav
             aria-label="Primary"
             className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4A5558] dark:text-[#C2C8CC]"
@@ -353,7 +399,7 @@ export default function App() {
               className="hover:text-[#141B1D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
             >
               <span>{t.navStudyList}</span>
-              <span className="tabular-nums text-xs text-[#0F4C5C] dark:text-[#2DD4BF]">
+              <span className="tabular-nums text-xs font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]">
                 ({savedIds.length})
               </span>
             </button>
@@ -364,9 +410,17 @@ export default function App() {
             >
               {t.navTutor}
             </button>
+            <button
+              type="button"
+              onClick={() => setAdminOpen(true)}
+              className="hover:text-[#141B1D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>{t.navAdmin}</span>
+            </button>
           </nav>
 
-          {/* Zone 3: Language & Theme Controls */}
+          {/* Language & Theme Controls */}
           <div className="flex items-center gap-2 shrink-0">
             <label htmlFor="lang-select" className="sr-only">
               Interface language
@@ -406,7 +460,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Drawer */}
+        {/* Mobile Navigation Drawer */}
         {mobileMenuOpen && (
           <nav
             aria-label="Mobile"
@@ -439,16 +493,27 @@ export default function App() {
             >
               {t.navTutor}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setAdminOpen(true);
+              }}
+              className="w-full text-start px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#F3F2EE] dark:hover:bg-[#22272B] inline-flex items-center gap-2"
+            >
+              <Database className="w-4 h-4 text-[#0F4C5C] dark:text-[#2DD4BF]" />
+              <span>{t.navAdmin}</span>
+            </button>
           </nav>
         )}
       </header>
 
       <main id="top" className="flex-1">
-        {/* Hero & Interactive Search */}
+        {/* Hero Section */}
         <section className="border-b border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
             <div className="max-w-3xl space-y-5">
-              <p className="text-sm font-medium text-[#9A7209] dark:text-[#EAB308]">
+              <p className="text-sm font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]">
                 {t.heroKicker}
               </p>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-[1.15]">
@@ -458,7 +523,7 @@ export default function App() {
                 {t.heroSubtitle}
               </p>
 
-              {/* Search Bar */}
+              {/* Search Bar with Harakat Normalization */}
               <div className="pt-2 space-y-3">
                 <div className="relative flex items-center">
                   <Search className="pointer-events-none absolute start-4 w-5 h-5 text-[#687377] dark:text-[#939CA3]" />
@@ -474,12 +539,14 @@ export default function App() {
                     aria-label={t.searchPlaceholder}
                     className="w-full h-14 ps-12 pe-24 rounded-xl border border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6] dark:bg-[#121517] text-base placeholder:text-[#687377] dark:placeholder:text-[#939CA3] shadow-xs"
                   />
-                  {(query || activeCategory) && (
+                  {(query || activeCategory || activeSubcategory) && (
                     <button
                       type="button"
                       onClick={() => {
                         setQuery('');
                         setActiveCategory('');
+                        setActiveSubcategory('');
+                        setAttributeFilter('all');
                         setPage(1);
                       }}
                       className="absolute end-3 px-3 py-1.5 text-xs font-medium rounded-lg bg-[#F3F2EE] dark:bg-[#22272B] border border-[#E5E3DC] dark:border-[#2C3338]"
@@ -502,18 +569,23 @@ export default function App() {
           </div>
         </section>
 
-        {/* 6 Discipline Cards */}
+        {/* 9 Core Discipline Cards */}
         <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-12">
           <div className="flex items-end justify-between gap-4 mb-6">
-            <h2 className="text-2xl font-bold tracking-tight">{t.categoriesHeading}</h2>
-            <span className="text-sm text-[#687377] dark:text-[#939CA3] tabular-nums">
-              {allTerms.length} {t.termsUnit}
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight">{t.categoriesHeading}</h2>
+              <p className="text-xs text-[#687377] dark:text-[#939CA3] mt-0.5">
+                Click any discipline to filter the terminology database
+              </p>
+            </div>
+            <span className="text-sm font-semibold text-[#0F4C5C] dark:text-[#2DD4BF] tabular-nums">
+              {allTerms.length} {t.termsUnit} in SQLite
             </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
             {CATEGORY_LIST.map((cat) => {
-              const Icon = CATEGORY_ICONS[cat.name];
+              const Icon = CATEGORY_ICONS[cat.name] || BookOpen;
               const count = categoryCounts[cat.name] || 0;
               const isSelected = activeCategory === cat.name;
               const catLabel =
@@ -538,7 +610,7 @@ export default function App() {
                   }}
                   className={`group rounded-xl p-5 text-start transition-all duration-150 hover:-translate-y-0.5 flex flex-col justify-between gap-4 w-full bg-white dark:bg-[#1A1E21] border ${
                     isSelected
-                      ? 'border-[#0F4C5C] dark:border-[#2DD4BF]'
+                      ? 'border-[#0F4C5C] dark:border-[#2DD4BF] ring-1 ring-[#0F4C5C] dark:ring-[#2DD4BF]'
                       : 'border-[#E5E3DC] dark:border-[#2C3338] hover:border-[#0F4C5C] dark:hover:border-[#2DD4BF]'
                   }`}
                 >
@@ -547,7 +619,7 @@ export default function App() {
                       <Icon className="w-5 h-5" />
                     </div>
                     <span
-                      className="font-arabic text-lg font-semibold text-[#4A5558] dark:text-[#C2C8CC]"
+                      className="font-arabic text-lg font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]"
                       dir="rtl"
                     >
                       {cat.name_ar}
@@ -558,13 +630,13 @@ export default function App() {
                     <h3 className="text-base font-semibold group-hover:text-[#0F4C5C] dark:group-hover:text-[#2DD4BF] transition-colors">
                       {catLabel}
                     </h3>
-                    <p className="mt-1 text-sm text-[#4A5558] dark:text-[#C2C8CC] leading-relaxed">
+                    <p className="mt-1 text-sm text-[#4A5558] dark:text-[#C2C8CC] leading-relaxed line-clamp-2">
                       {cat.description[lang]}
                     </p>
                   </div>
 
                   <div className="pt-3 border-t border-[#E5E3DC] dark:border-[#2C3338] flex items-center justify-between text-xs font-medium text-[#687377] dark:text-[#939CA3] w-full">
-                    <span className="tabular-nums">
+                    <span className="tabular-nums font-semibold">
                       {count} {t.termsUnit}
                     </span>
                     <ArrowRight className="w-3.5 h-3.5 text-[#0F4C5C] dark:text-[#2DD4BF]" />
@@ -580,20 +652,20 @@ export default function App() {
           <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-10">
             <div className="rounded-2xl p-6 sm:p-8 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-[#E5E3DC] dark:border-[#2C3338]">
-                <div className="flex items-center gap-2 text-sm font-medium text-[#9A7209] dark:text-[#EAB308]">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]">
                   <BookOpen className="w-4 h-4" />
                   <span>{t.totdLabel}</span>
                 </div>
                 <div className="text-xs font-medium text-[#687377] dark:text-[#939CA3]">
-                  {termOfDay.category} · {termOfDay.part_of_speech} ·{' '}
-                  {termOfDay.review_status === 'approved' ? t.approved : t.needsReview}
+                  {termOfDay.category} · {termOfDay.subcategory || 'General'} ·{' '}
+                  {termOfDay.part_of_speech}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-6 items-start">
                 <div className="lg:col-span-5 space-y-3">
                   <p
-                    className="font-arabic text-3xl sm:text-4xl font-bold text-[#0F4C5C] dark:text-[#2DD4BF]"
+                    className="font-arabic text-3xl sm:text-4xl font-bold text-[#0F4C5C] dark:text-[#2DD4BF] leading-snug"
                     dir="rtl"
                   >
                     {termOfDay.arabic_term}
@@ -604,7 +676,14 @@ export default function App() {
                       {termOfDay.transliteration}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+
+                  {termOfDay.egyptian_arabic && (
+                    <p className="text-xs text-[#0F4C5C] dark:text-[#2DD4BF] font-medium">
+                      🇪🇬 Egyptian: <span className="font-arabic font-bold">{termOfDay.egyptian_arabic}</span> ({termOfDay.egyptian_transliteration || ''})
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2">
                     <button
                       type="button"
                       onClick={() => handleSpeak(termOfDay.arabic_term, `totd-${termOfDay.id}`)}
@@ -670,46 +749,140 @@ export default function App() {
           </section>
         )}
 
-        {/* Categorized Glossary & AI Generation Fallback */}
-        <section id="glossary" className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        {/* Categorized Glossary Section */}
+        <section id="glossary" className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h2 className="text-2xl font-bold tracking-tight">{t.glossaryHeading}</h2>
               <p className="text-sm text-[#687377] dark:text-[#939CA3] tabular-nums mt-0.5">
                 {filteredTerms.length} {t.showingCount}
                 {activeCategory ? ` · ${activeCategory}` : ''}
+                {activeSubcategory ? ` · ${activeSubcategory}` : ''}
               </p>
             </div>
 
-            {/* Filter Pills / Segmented Controls */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Quick Feature Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 type="button"
-                onClick={() => handleSelectCategory('')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  activeCategory === ''
+                onClick={() => setAttributeFilter('all')}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  attributeFilter === 'all'
                     ? 'bg-[#0F4C5C] text-white'
                     : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
                 }`}
               >
-                {t.allCategories}
+                {t.filterAll}
               </button>
-              {CATEGORY_LIST.map((cat) => (
+              <button
+                type="button"
+                onClick={() =>
+                  setAttributeFilter((prev) => (prev === 'egyptian' ? 'all' : 'egyptian'))
+                }
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  attributeFilter === 'egyptian'
+                    ? 'bg-[#0F4C5C] text-white'
+                    : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
+                }`}
+              >
+                🇪🇬 {t.filterHasEgyptian}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setAttributeFilter((prev) => (prev === 'plural' ? 'all' : 'plural'))
+                }
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  attributeFilter === 'plural'
+                    ? 'bg-[#0F4C5C] text-white'
+                    : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
+                }`}
+              >
+                {t.filterHasPlural}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setAttributeFilter((prev) => (prev === 'verb' ? 'all' : 'verb'))
+                }
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  attributeFilter === 'verb'
+                    ? 'bg-[#0F4C5C] text-white'
+                    : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
+                }`}
+              >
+                {t.filterHasVerb}
+              </button>
+            </div>
+          </div>
+
+          {/* 9 Discipline Tabs / Segmented Controls */}
+          <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-[#E5E3DC] dark:border-[#2C3338]">
+            <button
+              type="button"
+              onClick={() => handleSelectCategory('')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                activeCategory === ''
+                  ? 'bg-[#0F4C5C] text-white shadow-xs'
+                  : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
+              }`}
+            >
+              {t.allCategories}
+            </button>
+            {CATEGORY_LIST.map((cat) => (
+              <button
+                key={cat.name}
+                type="button"
+                onClick={() => handleSelectCategory(cat.name)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  activeCategory === cat.name
+                    ? 'bg-[#0F4C5C] text-white shadow-xs'
+                    : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
+                }`}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+
+          {/* Subcategory Pills (when a category is selected) */}
+          {currentCatMeta && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-xs font-semibold text-[#687377] dark:text-[#939CA3] inline-flex items-center gap-1">
+                <Filter className="w-3.5 h-3.5" />
+                <span>{t.subcategoryFilter}:</span>
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setActiveSubcategory('')}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  activeSubcategory === ''
+                    ? 'bg-[#141B1D] text-white dark:bg-white dark:text-[#141B1D]'
+                    : 'bg-[#F3F2EE] dark:bg-[#22272B] text-[#4A5558] dark:text-[#C2C8CC]'
+                }`}
+              >
+                {t.allSubcategories}
+              </button>
+
+              {currentCatMeta.subcategories.map((sub) => (
                 <button
-                  key={cat.name}
+                  key={sub}
                   type="button"
-                  onClick={() => handleSelectCategory(cat.name)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                    activeCategory === cat.name
-                      ? 'bg-[#0F4C5C] text-white'
-                      : 'bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] text-[#4A5558] dark:text-[#C2C8CC]'
+                  onClick={() =>
+                    setActiveSubcategory((prev) => (prev === sub ? '' : sub))
+                  }
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                    activeSubcategory === sub
+                      ? 'bg-[#141B1D] text-white dark:bg-white dark:text-[#141B1D]'
+                      : 'bg-[#F3F2EE] dark:bg-[#22272B] text-[#4A5558] dark:text-[#C2C8CC]'
                   }`}
                 >
-                  {cat.name}
+                  {sub}
                 </button>
               ))}
             </div>
-          </div>
+          )}
 
           {paginatedTerms.length > 0 ? (
             <>
@@ -728,11 +901,15 @@ export default function App() {
                 ))}
               </div>
 
-              {/* Generate extra AI entry banner even if partial results match a search */}
+              {/* Generate extra entry prompt if partial match */}
               {query.trim().length >= 2 && (
                 <div className="mt-6 rounded-xl p-4 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-sm text-[#4A5558] dark:text-[#C2C8CC]">
-                    Looking for an exact entry for “<span className="font-semibold text-[#141B1D] dark:text-white">{query.trim()}</span>”?
+                    Need a comprehensive vocalized entry for “
+                    <span className="font-semibold text-[#141B1D] dark:text-white">
+                      {query.trim()}
+                    </span>
+                    ”?
                   </p>
                   <button
                     type="button"
@@ -776,7 +953,7 @@ export default function App() {
               )}
             </>
           ) : (
-            /* Empty search state with Gemini AI generation fallback */
+            /* Empty State with AI Fallback */
             <div className="rounded-2xl p-8 sm:p-10 text-center bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] space-y-4">
               <h3 className="text-lg font-bold">{t.noResultsTitle}</h3>
               <p className="text-sm text-[#4A5558] dark:text-[#C2C8CC] max-w-md mx-auto">
@@ -836,7 +1013,9 @@ export default function App() {
                   onClick={() => handleInspectTerm(item)}
                   className="rounded-xl p-4 text-start bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] hover:-translate-y-0.5 transition-transform flex flex-col gap-1"
                 >
-                  <span className="text-xs text-[#687377] dark:text-[#939CA3]">{item.category}</span>
+                  <span className="text-xs text-[#687377] dark:text-[#939CA3]">
+                    {item.category} {item.subcategory ? `· ${item.subcategory}` : ''}
+                  </span>
                   <span
                     className="font-arabic text-xl font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]"
                     dir="rtl"
@@ -851,7 +1030,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Footer */}
+      {/* Footer Preserving Creator Credentials & Responsive WhatsApp */}
       <footer className="mt-auto border-t border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
@@ -865,7 +1044,9 @@ export default function App() {
                   مَوْرِد
                 </span>
               </div>
-              <p className="mt-1.5 text-sm text-[#687377] dark:text-[#939CA3]">{t.footerTagline}</p>
+              <p className="mt-1.5 text-sm text-[#687377] dark:text-[#939CA3]">
+                {t.footerTagline}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#4A5558] dark:text-[#C2C8CC]">
               <a href="#glossary" className="hover:text-[#141B1D] dark:hover:text-white">
@@ -885,6 +1066,13 @@ export default function App() {
               >
                 {t.navTutor}
               </button>
+              <button
+                type="button"
+                onClick={() => setAdminOpen(true)}
+                className="hover:text-[#141B1D] dark:hover:text-white"
+              >
+                {t.navAdmin}
+              </button>
             </div>
           </div>
 
@@ -893,7 +1081,7 @@ export default function App() {
               <span className="font-medium text-[#4A5558] dark:text-[#C2C8CC]">
                 {t.footerDesignedBy}
               </span>
-              <span className="font-medium text-[#141B1D] dark:text-[#F3F4F6]">
+              <span className="font-semibold text-[#141B1D] dark:text-[#F3F4F6]">
                 Adekola Abdullahi Alabi
               </span>
             </div>
@@ -912,7 +1100,10 @@ export default function App() {
                 </a>
               </div>
 
-              <span aria-hidden="true" className="hidden sm:inline text-[#E5E3DC] dark:text-[#2C3338]">
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline text-[#E5E3DC] dark:text-[#2C3338]"
+              >
                 ·
               </span>
 
@@ -932,7 +1123,7 @@ export default function App() {
                   href="https://wa.me/2347016514971"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[#0F4C5C] dark:text-[#2DD4BF] hover:underline"
+                  className="text-[#0F4C5C] dark:text-[#2DD4BF] hover:underline font-medium"
                 >
                   WhatsApp
                 </a>
@@ -987,7 +1178,14 @@ export default function App() {
         onClose={() => setTutorOpen(false)}
       />
 
-      {/* Saved / Generated Toast */}
+      <AdminDashboardModal
+        open={adminOpen}
+        t={t}
+        onClose={() => setAdminOpen(false)}
+        onDataChanged={loadDatabaseTerms}
+      />
+
+      {/* Toast Notification */}
       {toast && (
         <div
           role="status"

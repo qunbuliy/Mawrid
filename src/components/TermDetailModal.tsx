@@ -1,6 +1,6 @@
-import { Bookmark, BookmarkCheck, Square, Volume2, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, MessageCircle, Square, Volume2, X } from 'lucide-react';
 import { UIStrings } from '../data/i18n.ts';
-import { TermEntry } from '../types/glossary.ts';
+import { TermEntry, VerbFormConjugation } from '../types/glossary.ts';
 
 interface TermDetailModalProps {
   term: TermEntry | null;
@@ -27,6 +27,53 @@ export function TermDetailModal({
 
   const termSpeakKey = `modal-term-${term.id}`;
   const exSpeakKey = `modal-ex-${term.id}`;
+  const egSpeakKey = `modal-eg-${term.id}`;
+  const pluralSpeakKey = `modal-pl-${term.id}`;
+
+  const isTermSpeaking = speakingId === termSpeakKey;
+  const isExSpeaking = speakingId === exSpeakKey;
+  const isEgSpeaking = speakingId === egSpeakKey;
+  const isPluralSpeaking = speakingId === pluralSpeakKey;
+
+  const verbObj: VerbFormConjugation | null =
+    typeof term.verb_form === 'object' && term.verb_form !== null
+      ? term.verb_form
+      : null;
+
+  function handleShareWhatsApp() {
+    if (!term) return;
+    const lines = [
+      `*Mawrid Arabic Terminology: ${term.english_term}*`,
+      `📖 *${term.arabic_term}* (${term.transliteration})`,
+      `📁 Discipline: ${term.category} · ${term.subcategory || 'General'} (${term.part_of_speech})`,
+    ];
+
+    if (term.egyptian_arabic) {
+      lines.push(`🇪🇬 Egyptian: ${term.egyptian_arabic} (${term.egyptian_transliteration || ''})`);
+    }
+
+    if (term.plural) {
+      lines.push(`📚 Plural: ${term.plural} (${term.plural_transliteration || ''})`);
+    }
+
+    if (verbObj) {
+      lines.push(
+        `⚡ Verb Forms: الماضي: ${verbObj.past || '-'} | المضارع: ${verbObj.present || '-'} | المصدر: ${verbObj.masdar || '-'} (${verbObj.form_number || ''})`
+      );
+    } else if (term.verb_form) {
+      lines.push(`⚡ Verb Form: ${term.verb_form}`);
+    }
+
+    lines.push(`💬 ${term.example_ar}`);
+    lines.push(`"${term.example_en}"`);
+
+    if (term.usage_notes) {
+      lines.push(`💡 Note: ${term.usage_notes}`);
+    }
+
+    const text = encodeURIComponent(lines.join('\n'));
+    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
+  }
 
   return (
     <div
@@ -36,38 +83,66 @@ export function TermDetailModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
     >
-      <div className="rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8 space-y-5 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] shadow-xl">
-        <div className="flex items-start justify-between gap-4 border-b border-[#E5E3DC] dark:border-[#2C3338] pb-4">
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-[#687377] dark:text-[#939CA3]">
-              {term.category} <span aria-hidden="true">·</span> {term.part_of_speech}{' '}
-              <span aria-hidden="true">·</span>{' '}
+      <div className="rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-6 sm:p-8 space-y-6 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] shadow-2xl">
+        {/* Modal Header */}
+        <div className="flex items-start justify-between gap-4 border-b border-[#E5E3DC] dark:border-[#2C3338] pb-5">
+          <div className="space-y-1.5 flex-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#687377] dark:text-[#939CA3]">
+              <span className="font-semibold text-[#141B1D] dark:text-[#F3F4F6]">
+                {term.category}
+              </span>
+              {term.subcategory && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{term.subcategory}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span className="italic">{term.part_of_speech}</span>
+              <span aria-hidden="true">·</span>
               <span
-                className={
+                className={`font-semibold ${
                   term.review_status === 'approved'
                     ? 'text-[#0F4C5C] dark:text-[#2DD4BF]'
+                    : term.review_status === 'flagged'
+                    ? 'text-rose-600 dark:text-rose-400'
                     : 'text-[#9A7209] dark:text-[#EAB308]'
-                }
+                }`}
               >
-                {term.review_status === 'approved' ? t.approved : t.needsReview}
+                {term.review_status === 'approved'
+                  ? t.approved
+                  : term.review_status === 'flagged'
+                  ? t.flagged
+                  : t.needsReview}
               </span>
-            </p>
+            </div>
+
             <p
-              className="font-arabic text-3xl sm:text-4xl font-bold text-[#0F4C5C] dark:text-[#2DD4BF] pt-1"
+              className="font-arabic text-3xl sm:text-4xl font-bold text-[#0F4C5C] dark:text-[#2DD4BF] pt-1 leading-snug"
               dir="rtl"
             >
               {term.arabic_term}
             </p>
+
             <div className="flex flex-wrap items-baseline gap-2.5">
-              <h2 id="term-modal-title" className="text-xl sm:text-2xl font-bold">
+              <h2 id="term-modal-title" className="text-xl sm:text-2xl font-bold tracking-tight">
                 {term.english_term}
               </h2>
               <span className="text-sm italic text-[#687377] dark:text-[#939CA3]">
                 {term.transliteration}
               </span>
             </div>
+
+            {term.english_meanings && term.english_meanings.length > 1 && (
+              <p className="text-xs text-[#687377] dark:text-[#939CA3]">
+                Also means:{' '}
+                <span className="text-[#141B1D] dark:text-[#F3F4F6]">
+                  {term.english_meanings.join(', ')}
+                </span>
+              </p>
+            )}
           </div>
 
           <button
@@ -80,34 +155,29 @@ export function TermDetailModal({
           </button>
         </div>
 
-        {/* Action controls */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        {/* Primary Action Controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Standard Audio */}
           <button
             type="button"
             onClick={() => onSpeak(term.arabic_term, termSpeakKey)}
             className="h-10 px-3.5 inline-flex items-center gap-2 rounded-lg text-sm font-medium bg-[#0F4C5C] hover:bg-[#0B3A47] text-white transition-colors"
           >
-            {speakingId === termSpeakKey ? (
-              <Square className="w-4 h-4" />
-            ) : (
-              <Volume2 className="w-4 h-4" />
-            )}
-            <span>{speakingId === termSpeakKey ? t.stopAudio : t.listenTerm}</span>
+            {isTermSpeaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span>{isTermSpeaking ? t.stopAudio : t.listenTerm}</span>
           </button>
 
+          {/* Example Audio */}
           <button
             type="button"
             onClick={() => onSpeak(term.example_ar, exSpeakKey)}
             className="h-10 px-3.5 inline-flex items-center gap-2 rounded-lg text-sm font-medium border border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6] dark:bg-[#121517] hover:border-[#0F4C5C] dark:hover:border-[#2DD4BF] transition-colors"
           >
-            {speakingId === exSpeakKey ? (
-              <Square className="w-4 h-4" />
-            ) : (
-              <Volume2 className="w-4 h-4" />
-            )}
-            <span>{speakingId === exSpeakKey ? t.stopAudio : t.listenExample}</span>
+            {isExSpeaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span>{isExSpeaking ? t.stopAudio : t.listenExample}</span>
           </button>
 
+          {/* Save to Study List */}
           <button
             type="button"
             onClick={() => onToggleSave(term)}
@@ -121,6 +191,17 @@ export function TermDetailModal({
             {isSaved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
             <span>{isSaved ? t.savedTerm : t.saveTerm}</span>
           </button>
+
+          {/* WhatsApp Share */}
+          <button
+            type="button"
+            onClick={handleShareWhatsApp}
+            title={t.shareWhatsApp}
+            className="h-10 px-3.5 inline-flex items-center gap-2 rounded-lg text-sm font-medium border border-[#25D366]/40 bg-[#25D366]/10 text-[#25D366] hover:bg-[#25D366]/20 transition-colors"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>WhatsApp</span>
+          </button>
         </div>
 
         {audioWarning && (
@@ -129,6 +210,106 @@ export function TermDetailModal({
             className="rounded-lg p-3 text-xs bg-[#9A7209]/10 dark:bg-[#EAB308]/10 border border-[#9A7209]/30 dark:border-[#EAB308]/30 text-[#7A5905] dark:text-[#FDE047]"
           >
             {audioWarning}
+          </div>
+        )}
+
+        {/* Dialect: Egyptian Arabic block */}
+        {term.egyptian_arabic && (
+          <div className="rounded-xl p-4 bg-[#FAF9F6] dark:bg-[#121517] border border-[#E5E3DC] dark:border-[#2C3338] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#0F4C5C] dark:text-[#2DD4BF] flex items-center gap-1.5">
+                <span>🇪🇬</span>
+                <span>{t.egyptianArabicLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => onSpeak(term.egyptian_arabic!, egSpeakKey)}
+                className="text-xs font-medium text-[#0F4C5C] dark:text-[#2DD4BF] hover:underline inline-flex items-center gap-1"
+              >
+                {isEgSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{isEgSpeaking ? t.stopAudio : t.listenEgyptian}</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <p className="font-arabic text-2xl font-bold text-[#141B1D] dark:text-white" dir="rtl">
+                {term.egyptian_arabic}
+              </p>
+              {term.egyptian_transliteration && (
+                <span className="text-xs italic text-[#687377] dark:text-[#939CA3]">
+                  {term.egyptian_transliteration}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Plural (الجمع) Block */}
+        {term.plural && (
+          <div className="rounded-xl p-4 bg-[#FAF9F6] dark:bg-[#121517] border border-[#E5E3DC] dark:border-[#2C3338] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#4A5558] dark:text-[#C2C8CC]">
+                {t.pluralLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSpeak(term.plural!, pluralSpeakKey)}
+                className="text-xs font-medium text-[#4A5558] dark:text-[#C2C8CC] hover:underline inline-flex items-center gap-1"
+              >
+                {isPluralSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{isPluralSpeaking ? t.stopAudio : t.listenPlural}</span>
+              </button>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <p className="font-arabic text-2xl font-bold text-[#141B1D] dark:text-white" dir="rtl">
+                {term.plural}
+              </p>
+              {term.plural_transliteration && (
+                <span className="text-xs italic text-[#687377] dark:text-[#939CA3]">
+                  {term.plural_transliteration}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Verb Conjugation Grid */}
+        {(verbObj || term.verb_form) && (
+          <div className="rounded-xl p-4 bg-[#FAF9F6] dark:bg-[#121517] border border-[#E5E3DC] dark:border-[#2C3338] space-y-3">
+            <span className="text-xs font-semibold text-[#9A7209] dark:text-[#EAB308] block">
+              {t.verbConjugationLabel}
+            </span>
+            {verbObj ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="rounded-lg p-2.5 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
+                  <span className="text-[11px] text-[#687377] dark:text-[#939CA3] block">{t.verbPast}</span>
+                  <p className="font-arabic text-lg font-bold text-[#0F4C5C] dark:text-[#2DD4BF] mt-1" dir="rtl">
+                    {verbObj.past || '-'}
+                  </p>
+                </div>
+                <div className="rounded-lg p-2.5 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
+                  <span className="text-[11px] text-[#687377] dark:text-[#939CA3] block">{t.verbPresent}</span>
+                  <p className="font-arabic text-lg font-bold text-[#0F4C5C] dark:text-[#2DD4BF] mt-1" dir="rtl">
+                    {verbObj.present || '-'}
+                  </p>
+                </div>
+                <div className="rounded-lg p-2.5 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
+                  <span className="text-[11px] text-[#687377] dark:text-[#939CA3] block">{t.verbMasdar}</span>
+                  <p className="font-arabic text-lg font-bold text-[#0F4C5C] dark:text-[#2DD4BF] mt-1" dir="rtl">
+                    {verbObj.masdar || '-'}
+                  </p>
+                </div>
+                <div className="rounded-lg p-2.5 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
+                  <span className="text-[11px] text-[#687377] dark:text-[#939CA3] block">{t.verbFormNumber}</span>
+                  <p className="text-xs font-semibold text-[#141B1D] dark:text-[#F3F4F6] mt-2">
+                    {verbObj.form_number || '-'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm font-arabic" dir="rtl">
+                {String(term.verb_form)}
+              </p>
+            )}
           </div>
         )}
 
@@ -228,6 +409,16 @@ export function TermDetailModal({
             <p className="text-sm text-[#4A5558] dark:text-[#C2C8CC] leading-relaxed">
               {term.usage_notes}
             </p>
+          </div>
+        )}
+
+        {/* Source Notes & Audit flag info */}
+        {term.source_notes && (
+          <div className="rounded-lg p-3 bg-[#FAF9F6] dark:bg-[#121517] border border-[#E5E3DC] dark:border-[#2C3338] space-y-1 text-xs">
+            <span className="font-semibold text-[#687377] dark:text-[#939CA3] block">
+              {t.sourceNotesLabel}
+            </span>
+            <p className="text-[#4A5558] dark:text-[#C2C8CC] italic">{term.source_notes}</p>
           </div>
         )}
       </div>
