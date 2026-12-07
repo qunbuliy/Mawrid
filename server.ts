@@ -17,6 +17,12 @@ import {
 } from './src/server/db.ts';
 import { CategoryName, ReviewStatus, TermEntry } from './src/types/glossary.ts';
 import { normalizeArabic } from './src/utils/arabic.ts';
+import {
+  SAMPLE_READING_DOCUMENTS,
+  handleOcrExtraction,
+  handleDeepExplanation,
+  handleReaderChat,
+} from './src/server/readerRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -219,12 +225,62 @@ async function createServer() {
     }
   });
 
-  // Import batch endpoint
+  // Import batch endpoint (handles rawContent, CSV, TSV, JSON, audit-only preview, and direct array)
   app.post('/api/import', (req: Request, res: Response) => {
     try {
-      const items = Array.isArray(req.body?.items) ? req.body.items : [];
+      let items: Array<Partial<TermEntry>> = [];
+      const { rawContent, targetCategory, defaultSubcategory, auditOnly } = req.body || {};
+
+      if (Array.isArray(req.body?.items)) {
+        items = req.body.items;
+      } else if (typeof rawContent === 'string' && rawContent.trim()) {
+        const text = rawContent.trim();
+        if (text.startsWith('[') || text.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(text);
+            items = Array.isArray(parsed) ? parsed : [parsed];
+          } catch {
+            // Not JSON, continue to line parser
+          }
+        }
+
+        if (items.length === 0) {
+          // Parse CSV or TSV lines
+          const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+          for (const line of lines) {
+            // Skip header lines
+            if (/^(english|term|category|word|id|arabic)/i.test(line)) continue;
+
+            const delimiter = line.includes('\t') ? '\t' : ',';
+            const parts = line.split(delimiter).map((p) => p.replace(/^["']|["']$/g, '').trim());
+
+            if (parts.length >= 2) {
+              const [p1, p2, p3, p4] = parts;
+              // Detect if p1 is Arabic or English
+              const isP1Arabic = /[\u0600-\u06FF]/.test(p1);
+              const enTerm = isP1Arabic ? p2 : p1;
+              const arTerm = isP1Arabic ? p1 : p2;
+
+              items.push({
+                category: (targetCategory as CategoryName) || 'Work and Money',
+                subcategory: defaultSubcategory || p3 || 'General',
+                english_term: enTerm,
+                arabic_term: arTerm,
+                transliteration: p4 || '',
+                part_of_speech: 'noun',
+                definition_en: `Term related to ${targetCategory || 'vocabulary'}.`,
+                definition_ar: 'مُصْطَلَحٌ مُعْتَمَدٌ.',
+                example_en: `The term "${enTerm}" is commonly referenced.`,
+                example_ar: `يُسْتَخْدَمُ مُصْطَلَحُ «${arTerm}» فِي السِّيَاقِ.`,
+                review_status: 'needs_review',
+              });
+            }
+          }
+        }
+      }
+
       if (items.length === 0) {
-        res.status(400).json({ error: 'No items provided for import.' });
+        res.status(400).json({ error: 'No valid vocabulary items found to import.' });
         return;
       }
 
@@ -233,9 +289,45 @@ async function createServer() {
         defaultStatus: req.body?.defaultStatus || 'needs_review',
       };
 
+      if (auditOnly) {
+        // Preview audit mode: test duplicate detection without database mutation
+        let duplicatesCount = 0;
+        let flaggedCount = 0;
+        const previewItems = items.slice(0, 50).map((it) => {
+          const en = (it.english_term || '').trim();
+          const ar = (it.arabic_term || '').trim();
+          const matches = findDuplicates(en, ar);
+          const isDup = matches.length > 0;
+          if (isDup) duplicatesCount++;
+          const isIncomplete = !en || !ar || ar.length < 2;
+          if (isIncomplete) flaggedCount++;
+
+          return {
+            term: it,
+            isDuplicate: isDup,
+            existingId: matches[0]?.id,
+            matchReason: isDup ? `Matched existing: "${matches[0]?.english_term}"` : undefined,
+            needsReview: true,
+          };
+        });
+
+        res.json({
+          report: {
+            totalProcessed: items.length,
+            importedCount: items.length - duplicatesCount,
+            duplicatesCount,
+            flaggedCount,
+            skippedCount: 0,
+          },
+          previewItems,
+        });
+        return;
+      }
+
       const report = importTerms(items, options);
-      res.json(report);
+      res.json({ report, success: true });
     } catch (err: any) {
+      console.error('Import error:', err);
       res.status(500).json({ error: err.message });
     }
   });
@@ -550,6 +642,23 @@ Guidelines:
         error: 'The Arabic Study Tutor is temporarily unavailable. Please try again shortly.',
       });
     }
+  });
+
+  // AI Arabic Reading Tutor Endpoints
+  app.get('/api/reader/samples', (_req: Request, res: Response) => {
+    res.json({ samples: SAMPLE_READING_DOCUMENTS });
+  });
+
+  app.post('/api/reader/ocr', (req: Request, res: Response) => {
+    void handleOcrExtraction(req, res);
+  });
+
+  app.post('/api/reader/explain', (req: Request, res: Response) => {
+    void handleDeepExplanation(req, res);
+  });
+
+  app.post('/api/reader/chat', (req: Request, res: Response) => {
+    void handleReaderChat(req, res);
   });
 
   // Serve Frontend

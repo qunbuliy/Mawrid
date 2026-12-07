@@ -109,6 +109,20 @@ export interface UIStrings {
   adminExportCsvBtn: string;
   adminExportJsonBtn: string;
   adminBulkApproveBtn: string;
+  // AI Arabic Reading Tutor & Personal Glossary
+  navReader: string;
+  navPersonalGlossary: string;
+  readerTitle: string;
+  readerSubtitle: string;
+  readerUploadCta: string;
+  readerSelectTextHint: string;
+  askAiTutor: string;
+  deepExplanation: string;
+  levelBeginner: string;
+  levelIntermediate: string;
+  levelAdvanced: string;
+  saveToPersonalGlossary: string;
+  savedToPersonalGlossary: string;
 }
 
 export const UI_STRINGS: Record<InterfaceLang, UIStrings> = {
@@ -226,6 +240,20 @@ export const UI_STRINGS: Record<InterfaceLang, UIStrings> = {
     adminExportCsvBtn: 'Download Database as CSV',
     adminExportJsonBtn: 'Download Database as JSON',
     adminBulkApproveBtn: 'Approve All Pending Entries',
+    navReader: 'Reading Tutor',
+    navPersonalGlossary: 'Personal Glossary',
+    readerTitle: 'AI Arabic Reading Companion & Deep Tutor',
+    readerSubtitle:
+      'Upload books, PDFs, images or select classical Arabic literature to study with deep grammatical (إعراب), semantic, and rhetorical explanations.',
+    readerUploadCta: 'Upload Document / Book',
+    readerSelectTextHint: 'Highlight any Arabic word, verse, or sentence to ask the AI Tutor',
+    askAiTutor: 'Ask AI Tutor',
+    deepExplanation: 'Deep Explanation',
+    levelBeginner: 'Beginner',
+    levelIntermediate: 'Intermediate',
+    levelAdvanced: 'Advanced / Academic',
+    saveToPersonalGlossary: 'Save to Personal Glossary',
+    savedToPersonalGlossary: 'Saved to Personal Glossary',
   },
   ar: {
     dir: 'rtl',
@@ -339,6 +367,20 @@ export const UI_STRINGS: Record<InterfaceLang, UIStrings> = {
     adminExportCsvBtn: 'تحميل قاعدة البيانات كملف CSV',
     adminExportJsonBtn: 'تحميل قاعدة البيانات كملف JSON',
     adminBulkApproveBtn: 'اعتماد جميع المدخلات المعلقة',
+    navReader: 'المعلم القرائي',
+    navPersonalGlossary: 'معجمي الشخصي',
+    readerTitle: 'المعلم القرائي الذكي للنصوص العربية التراثية والحديثة',
+    readerSubtitle:
+      'ارفع كتبك ومستنداتك وصورك أو اختر من عيون الأدب العربي لدراستها بإعراب كامل وتحليل دلالي وبلاغي وتاريخي دقيق.',
+    readerUploadCta: 'رفع مستند أو كتاب',
+    readerSelectTextHint: 'ظلل أي كلمة أو بيت شعر أو فقرة بالماوس لسؤال المعلم الذكي',
+    askAiTutor: 'اسأل المعلم الذكي',
+    deepExplanation: 'شرح مفصل متعدد الأبعاد',
+    levelBeginner: 'مبتدئ',
+    levelIntermediate: 'متوسط',
+    levelAdvanced: 'متقدم / أكاديمي',
+    saveToPersonalGlossary: 'حفظ في معجمي الشخصي',
+    savedToPersonalGlossary: 'تم الحفظ في المعجم الشخصي',
   },
   fr: {
     dir: 'ltr',
@@ -454,6 +496,20 @@ export const UI_STRINGS: Record<InterfaceLang, UIStrings> = {
     adminExportCsvBtn: 'Télécharger la base en CSV',
     adminExportJsonBtn: 'Télécharger la base en JSON',
     adminBulkApproveBtn: 'Approuver tous les termes en attente',
+    navReader: 'Tuteur de lecture',
+    navPersonalGlossary: 'Glossaire personnel',
+    readerTitle: 'Compagnon de lecture arabe IA & Explications approfondies',
+    readerSubtitle:
+      'Téléversez des livres, PDF ou textes classiques pour une analyse grammaticale (iʿrāb), sémantique et rhétorique.',
+    readerUploadCta: 'Téléverser un document',
+    readerSelectTextHint: 'Surlignez un mot, vers ou paragraphe en arabe pour interroger le tuteur IA',
+    askAiTutor: 'Interroger le tuteur IA',
+    deepExplanation: 'Explication approfondie',
+    levelBeginner: 'Débutant',
+    levelIntermediate: 'Intermédiaire',
+    levelAdvanced: 'Avancé / Universitaire',
+    saveToPersonalGlossary: 'Enregistrer dans mon glossaire',
+    savedToPersonalGlossary: 'Enregistré dans le glossaire personnel',
   },
   es: {
     dir: 'ltr',
@@ -569,5 +625,19 @@ export const UI_STRINGS: Record<InterfaceLang, UIStrings> = {
     adminExportCsvBtn: 'Descargar base en CSV',
     adminExportJsonBtn: 'Descargar base en JSON',
     adminBulkApproveBtn: 'Aprobar todas las entradas pendientes',
+    navReader: 'Tutor de lectura',
+    navPersonalGlossary: 'Glosario personal',
+    readerTitle: 'Compañero de lectura árabe con IA & Tutor profundo',
+    readerSubtitle:
+      'Sube libros, PDF, imágenes o selecciona literatura clásica árabe para estudiarla con análisis gramatical (iʿrāb), semántico y retórico.',
+    readerUploadCta: 'Subir documento o libro',
+    readerSelectTextHint: 'Resalta cualquier palabra o frase en árabe para consultar al tutor IA',
+    askAiTutor: 'Consultar al tutor IA',
+    deepExplanation: 'Explicación profunda',
+    levelBeginner: 'Principiante',
+    levelIntermediate: 'Intermedio',
+    levelAdvanced: 'Avanzado / Académico',
+    saveToPersonalGlossary: 'Guardar en mi glosario',
+    savedToPersonalGlossary: 'Guardado en el glosario personal',
   },
 };

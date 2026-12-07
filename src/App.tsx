@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Bookmark,
   BookmarkCheck,
+  BookMarked,
   BookOpen,
   Briefcase,
   Car,
@@ -28,13 +29,15 @@ import {
 } from 'lucide-react';
 import { AdminDashboardModal } from './components/AdminDashboardModal.tsx';
 import { AiTutorPanel } from './components/AiTutorPanel.tsx';
+import { ArabicReadingTutorView } from './components/ArabicReadingTutorView.tsx';
+import { PersonalGlossaryDrawer } from './components/PersonalGlossaryDrawer.tsx';
 import { StudyListDrawer } from './components/StudyListDrawer.tsx';
 import { TermCard } from './components/TermCard.tsx';
 import { TermDetailModal } from './components/TermDetailModal.tsx';
 import { CATEGORY_LIST, STARTER_TERMS } from './data/glossaryData.ts';
 import { ALL_SOURCE_EXPANDED_TERMS } from './data/sourceVocabulary.ts';
 import { UI_STRINGS } from './data/i18n.ts';
-import { CategoryName, InterfaceLang, TermEntry } from './types/glossary.ts';
+import { CategoryName, InterfaceLang, PersonalGlossaryEntry, TermEntry } from './types/glossary.ts';
 import { normalizeArabic } from './utils/arabic.ts';
 import { speakArabic, stopArabicSpeech } from './utils/speech.ts';
 
@@ -42,6 +45,7 @@ const THEME_KEY = 'mawrid_theme';
 const LANG_KEY = 'mawrid_lang';
 const STUDY_LIST_KEY = 'mawrid_study_list_v1';
 const RECENT_KEY = 'mawrid_recent_terms_v1';
+const PERSONAL_GLOSSARY_KEY = 'mawrid_personal_glossary_v1';
 const PAGE_SIZE = 12;
 
 const CATEGORY_ICONS: Record<CategoryName, typeof Trophy> = {
@@ -81,8 +85,11 @@ export default function App() {
     return saved in UI_STRINGS ? saved : 'en';
   });
 
-  // Database terms fetched from SQLite backend (with fallback to starter terms)
-  const [dbTerms, setDbTerms] = useState<TermEntry[]>(STARTER_TERMS);
+  // Database terms fetched from SQLite backend (with fallback to starter and source terms)
+  const [dbTerms, setDbTerms] = useState<TermEntry[]>(() => [
+    ...STARTER_TERMS,
+    ...ALL_SOURCE_EXPANDED_TERMS,
+  ]);
   const [loadingDb, setLoadingDb] = useState(false);
 
   const [savedIds, setSavedIds] = useState<string[]>(() =>
@@ -102,6 +109,11 @@ export default function App() {
   const [page, setPage] = useState(1);
 
   const [selectedTerm, setSelectedTerm] = useState<TermEntry | null>(null);
+  const [currentView, setCurrentView] = useState<'glossaries' | 'reading-tutor'>('glossaries');
+  const [personalGlossary, setPersonalGlossary] = useState<PersonalGlossaryEntry[]>(() =>
+    loadStoredList<PersonalGlossaryEntry[]>(PERSONAL_GLOSSARY_KEY, [])
+  );
+  const [personalGlossaryOpen, setPersonalGlossaryOpen] = useState(false);
   const [studyOpen, setStudyOpen] = useState(false);
   const [tutorOpen, setTutorOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -174,12 +186,21 @@ export default function App() {
   }, [recentIds]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(PERSONAL_GLOSSARY_KEY, JSON.stringify(personalGlossary));
+    } catch {
+      // ignore
+    }
+  }, [personalGlossary]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSelectedTerm(null);
         setStudyOpen(false);
         setTutorOpen(false);
         setAdminOpen(false);
+        setPersonalGlossaryOpen(false);
         setMobileMenuOpen(false);
       }
     };
@@ -297,6 +318,27 @@ export default function App() {
     });
   }
 
+  function handleSaveToPersonalGlossary(entry: Omit<PersonalGlossaryEntry, 'id' | 'created_at'>) {
+    const newEntry: PersonalGlossaryEntry = {
+      ...entry,
+      id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      created_at: new Date().toISOString(),
+    };
+    setPersonalGlossary((prev) => [newEntry, ...prev]);
+    setToast(t.savedToPersonalGlossary || 'Saved to Personal Arabic Glossary');
+  }
+
+  function handleRemoveFromPersonalGlossary(id: string) {
+    setPersonalGlossary((prev) => prev.filter((item) => item.id !== id));
+    setToast(t.toastRemoved);
+  }
+
+  function handleUpdatePersonalGlossaryNotes(id: string, notes: string) {
+    setPersonalGlossary((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, personal_notes: notes } : item))
+    );
+  }
+
   function handleSpeak(text: string, id: string) {
     if (speakingId === id) {
       stopArabicSpeech();
@@ -369,9 +411,10 @@ export default function App() {
       <header className="sticky top-0 z-40 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6]/95 dark:bg-[#121517]/95 backdrop-blur-sm">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           {/* Brand Wordmark */}
-          <a
-            href="#top"
-            className="flex items-baseline gap-2.5 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
+          <button
+            type="button"
+            onClick={() => setCurrentView('glossaries')}
+            className="flex items-baseline gap-2.5 whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity text-start"
           >
             <span className="text-xl font-bold tracking-tight">Mawrid</span>
             <span
@@ -380,19 +423,50 @@ export default function App() {
             >
               مَوْرِد
             </span>
-          </a>
+          </button>
 
           {/* Primary Nav Links */}
           <nav
             aria-label="Primary"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#4A5558] dark:text-[#C2C8CC]"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-[#4A5558] dark:text-[#C2C8CC]"
           >
-            <a
-              href="#glossary"
-              className="hover:text-[#141B1D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={() => setCurrentView('glossaries')}
+              className={`hover:text-[#141B1D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+                currentView === 'glossaries'
+                  ? 'text-[#0F4C5C] dark:text-[#2DD4BF] font-semibold border-b-2 border-[#0F4C5C] dark:border-[#2DD4BF]'
+                  : ''
+              }`}
             >
               {t.navBrowse}
-            </a>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrentView('reading-tutor')}
+              className={`hover:text-[#141B1D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 pb-0.5 ${
+                currentView === 'reading-tutor'
+                  ? 'text-[#0F4C5C] dark:text-[#2DD4BF] font-semibold border-b-2 border-[#0F4C5C] dark:border-[#2DD4BF]'
+                  : ''
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#0F4C5C] dark:text-[#2DD4BF]" />
+              <span>{t.navReader}</span>
+              <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-[#0F4C5C]/10 dark:bg-[#2DD4BF]/15 text-[#0F4C5C] dark:text-[#2DD4BF]">
+                AI
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPersonalGlossaryOpen(true)}
+              className="hover:text-[#141B1D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            >
+              <BookMarked className="w-3.5 h-3.5" />
+              <span>{t.navPersonalGlossary}</span>
+              <span className="tabular-nums text-xs font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]">
+                ({personalGlossary.length})
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setStudyOpen(true)}
@@ -466,13 +540,43 @@ export default function App() {
             aria-label="Mobile"
             className="md:hidden border-t border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21] px-4 py-3 space-y-1"
           >
-            <a
-              href="#glossary"
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#F3F2EE] dark:hover:bg-[#22272B]"
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentView('glossaries');
+                setMobileMenuOpen(false);
+              }}
+              className="w-full text-start block px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#F3F2EE] dark:hover:bg-[#22272B]"
             >
               {t.navBrowse}
-            </a>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCurrentView('reading-tutor');
+                setMobileMenuOpen(false);
+              }}
+              className="w-full text-start px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#F3F2EE] dark:hover:bg-[#22272B] inline-flex items-center justify-between"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#0F4C5C] dark:text-[#2DD4BF]" />
+                <span>{t.navReader}</span>
+              </span>
+              <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded-full bg-[#0F4C5C]/10 dark:bg-[#2DD4BF]/15 text-[#0F4C5C] dark:text-[#2DD4BF]">
+                AI
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setPersonalGlossaryOpen(true);
+              }}
+              className="w-full text-start px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#F3F2EE] dark:hover:bg-[#22272B] inline-flex items-center gap-2"
+            >
+              <BookMarked className="w-4 h-4 text-[#0F4C5C] dark:text-[#2DD4BF]" />
+              <span>{t.navPersonalGlossary} ({personalGlossary.length})</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -509,8 +613,37 @@ export default function App() {
       </header>
 
       <main id="top" className="flex-1">
-        {/* Hero Section */}
-        <section className="border-b border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21]">
+        {currentView === 'reading-tutor' ? (
+          <ArabicReadingTutorView
+            onBackToGlossaries={() => setCurrentView('glossaries')}
+            onOpenPersonalGlossary={() => setPersonalGlossaryOpen(true)}
+            personalGlossaryCount={personalGlossary.length}
+            onSaveToPersonalGlossary={handleSaveToPersonalGlossary}
+          />
+        ) : (
+          <>
+            {/* AI Arabic Reading Tutor Feature Banner */}
+            <div className="bg-gradient-to-r from-[#0F4C5C]/10 via-[#2DD4BF]/10 to-transparent border-b border-[#E5E3DC] dark:border-[#2C3338]">
+              <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs sm:text-sm">
+                <div className="flex items-center gap-2 text-[#0F4C5C] dark:text-[#2DD4BF] font-medium">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>
+                    <strong>New AI Arabic Reading Tutor:</strong> Read classical manuscripts, upload PDFs/DOCX/images with OCR, and ask AI for 11-dimension linguistic breakdowns.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCurrentView('reading-tutor')}
+                  className="shrink-0 px-3 py-1.5 rounded-lg bg-[#0F4C5C] hover:bg-[#0B3A47] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5"
+                >
+                  <span>Launch Reading Tutor</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Hero Section */}
+            <section className="border-b border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
             <div className="max-w-3xl space-y-5">
               <p className="text-sm font-semibold text-[#0F4C5C] dark:text-[#2DD4BF]">
@@ -1028,6 +1161,8 @@ export default function App() {
             </div>
           </section>
         )}
+          </>
+        )}
       </main>
 
       {/* Footer Preserving Creator Credentials & Responsive WhatsApp */}
@@ -1049,9 +1184,28 @@ export default function App() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-[#4A5558] dark:text-[#C2C8CC]">
-              <a href="#glossary" className="hover:text-[#141B1D] dark:hover:text-white">
+              <button
+                type="button"
+                onClick={() => setCurrentView('glossaries')}
+                className="hover:text-[#141B1D] dark:hover:text-white"
+              >
                 {t.navBrowse}
-              </a>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentView('reading-tutor')}
+                className="hover:text-[#141B1D] dark:hover:text-white inline-flex items-center gap-1"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#0F4C5C] dark:text-[#2DD4BF]" />
+                <span>{t.navReader}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPersonalGlossaryOpen(true)}
+                className="hover:text-[#141B1D] dark:hover:text-white"
+              >
+                {t.navPersonalGlossary} ({personalGlossary.length})
+              </button>
               <button
                 type="button"
                 onClick={() => setStudyOpen(true)}
@@ -1168,6 +1322,14 @@ export default function App() {
           setStudyOpen(false);
           handleInspectTerm(term);
         }}
+      />
+
+      <PersonalGlossaryDrawer
+        open={personalGlossaryOpen}
+        entries={personalGlossary}
+        onClose={() => setPersonalGlossaryOpen(false)}
+        onRemove={handleRemoveFromPersonalGlossary}
+        onUpdateNotes={handleUpdatePersonalGlossaryNotes}
       />
 
       <AiTutorPanel

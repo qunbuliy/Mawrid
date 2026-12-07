@@ -48,6 +48,7 @@ export interface TermEntry {
   egyptian_transliteration?: string;
   plural?: string; // الجمع (Plural form in Arabic)
   plural_transliteration?: string;
+  singular?: string; // المفرد (Singular form if entry is plural)
   verb_form?: VerbFormConjugation | string;
   part_of_speech: string;
   definition_en: string;
@@ -100,3 +101,108 @@ export interface ImportReport {
   flaggedCount: number;
   skippedCount: number;
 }
+
+export type ExplanationLevel = 'beginner' | 'intermediate' | 'advanced';
+
+export interface DeepVocabularyItem {
+  word: string;
+  root?: string;
+  wazn?: string;
+  part_of_speech?: string;
+  meaning: string;
+  singular_plural?: string;
+  contextual_meaning?: string;
+}
+
+export interface DeepReviewQuestion {
+  question: string;
+  question_ar?: string;
+  answer: string;
+  answer_ar?: string;
+}
+
+export interface DeepExplanation {
+  original_text: string;
+  level: ExplanationLevel;
+  translation: {
+    english: string;
+    literal?: string;
+    contextual?: string;
+    idiomatic_notes?: string;
+  };
+  vocabulary: DeepVocabularyItem[];
+  grammar_morphology: {
+    irab?: string;
+    sentence_structure?: string;
+    morphology?: string;
+  };
+  semantics: {
+    literal_vs_figurative?: string;
+    nuances?: string;
+    synonyms?: string[];
+    antonyms?: string[];
+  };
+  rhetoric: {
+    devices?: string;
+    badee?: string;
+    style_analysis?: string;
+  };
+  historical_background?: {
+    period?: string;
+    author_context?: string;
+    allusions?: string;
+  };
+  contextual_interpretation: {
+    main_argument?: string;
+    relationship_to_passage?: string;
+  };
+  dialect_comparison?: {
+    msa_vs_egyptian?: string;
+  };
+  review_questions?: DeepReviewQuestion[];
+  glossary_candidate?: {
+    word: string;
+    english_meaning: string;
+    root?: string;
+    morphology?: string;
+    grammar?: string;
+    example_sentence?: string;
+  };
+}
+
+export interface PersonalGlossaryEntry {
+  id: string;
+  arabic_word: string;
+  english_meaning: string;
+  root?: string;
+  morphological_form?: string;
+  grammatical_explanation?: string;
+  semantic_explanation?: string;
+  example_sentence?: string;
+  source_book?: string;
+  page_number?: number | string;
+  personal_notes?: string;
+  created_at: string;
+}
+
+export interface ReadingDocument {
+  id: string;
+  title: string;
+  author?: string;
+  era?: string;
+  genre?: string;
+  content: string;
+  pages?: string[];
+  totalPages?: number;
+  fileName?: string;
+  fileType?: 'txt' | 'pdf' | 'docx' | 'image' | 'sample';
+}
+
+export interface ReaderChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  selectedTextSnippet?: string;
+  timestamp: string;
+}
+
