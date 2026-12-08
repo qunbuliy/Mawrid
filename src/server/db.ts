@@ -127,6 +127,22 @@ export function computeNormalizedArabic(term: Partial<TermEntry>): string {
 }
 
 function seedStarterTerms(db: DatabaseSync): void {
+  const existingRows = db
+    .prepare('SELECT id, slug, LOWER(english_term) as en_lower, arabic_normalized FROM terms')
+    .all() as Array<{ id: string; slug: string; en_lower: string; arabic_normalized: string }>;
+
+  const seenIds = new Set<string>();
+  const seenSlugs = new Set<string>();
+  const seenEnglish = new Set<string>();
+  const seenArabic = new Set<string>();
+
+  for (const r of existingRows) {
+    if (r.id) seenIds.add(r.id);
+    if (r.slug) seenSlugs.add(r.slug);
+    if (r.en_lower) seenEnglish.add(r.en_lower);
+    if (r.arabic_normalized) seenArabic.add(r.arabic_normalized);
+  }
+
   const insertStmt = db.prepare(`
     INSERT OR IGNORE INTO terms (
       id, slug, category, subcategory, english_term, english_meanings,
@@ -148,36 +164,61 @@ function seedStarterTerms(db: DatabaseSync): void {
   `);
 
   const combinedSeed = [...STARTER_TERMS, ...ALL_SOURCE_EXPANDED_TERMS];
-  for (const term of combinedSeed) {
-    insertStmt.run(
-      term.id,
-      term.slug,
-      term.category,
-      term.subcategory || 'General',
-      term.english_term,
-      JSON.stringify(term.english_meanings || []),
-      term.arabic_term,
-      computeNormalizedArabic(term),
-      term.transliteration,
-      term.egyptian_arabic || null,
-      term.egyptian_transliteration || null,
-      term.plural || null,
-      term.plural_transliteration || null,
-      term.verb_form ? JSON.stringify(term.verb_form) : null,
-      term.part_of_speech,
-      term.definition_en,
-      term.definition_ar,
-      term.example_en,
-      term.example_ar,
-      JSON.stringify(term.synonyms_en || []),
-      JSON.stringify(term.synonyms_ar || []),
-      JSON.stringify(term.idioms || []),
-      term.usage_notes || '',
-      term.source_notes || null,
-      term.review_status,
-      term.is_ai_generated ? 1 : 0,
-      term.is_term_of_day ? 1 : 0
-    );
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const term of combinedSeed) {
+      const enLower = (term.english_term || '').trim().toLowerCase();
+      const arNorm = computeNormalizedArabic(term);
+      if (!enLower || !arNorm) continue;
+      if (
+        seenIds.has(term.id) ||
+        seenSlugs.has(term.slug) ||
+        seenEnglish.has(enLower) ||
+        seenArabic.has(arNorm)
+      ) {
+        continue;
+      }
+
+      seenIds.add(term.id);
+      seenSlugs.add(term.slug);
+      seenEnglish.add(enLower);
+      seenArabic.add(arNorm);
+
+      insertStmt.run(
+        term.id,
+        term.slug,
+        term.category,
+        term.subcategory || 'General',
+        term.english_term,
+        JSON.stringify(term.english_meanings || []),
+        term.arabic_term,
+        arNorm,
+        term.transliteration,
+        term.egyptian_arabic || null,
+        term.egyptian_transliteration || null,
+        term.plural || null,
+        term.plural_transliteration || null,
+        term.verb_form ? JSON.stringify(term.verb_form) : null,
+        term.part_of_speech,
+        term.definition_en,
+        term.definition_ar,
+        term.example_en,
+        term.example_ar,
+        JSON.stringify(term.synonyms_en || []),
+        JSON.stringify(term.synonyms_ar || []),
+        JSON.stringify(term.idioms || []),
+        term.usage_notes || '',
+        term.source_notes || null,
+        term.review_status,
+        term.is_ai_generated ? 1 : 0,
+        term.is_term_of_day ? 1 : 0
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
   }
 }
 
