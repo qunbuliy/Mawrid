@@ -206,3 +206,12 @@ export interface ReaderChatMessage {
   timestamp: string;
 }
 
+export interface PronunciationFeedback {
+  accuracyScore: number;
+  assessmentLabel: 'Accurate' | 'Close' | 'Needs Practice';
+  feedbackEn: string;
+  syllableBreakdown: string;
+  articulationTips: string[];
+  correctedArabic: string;
+  correctedTransliteration: string;
+}

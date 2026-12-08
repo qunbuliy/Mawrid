@@ -1,26 +1,35 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import crypto from 'crypto';
+import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import {
+  formatClientGeminiError,
+  generateContentWithResilience,
+  getGeminiClient,
+} from './src/server/geminiClient.ts';
+import {
+  claimDbAdminPassword,
   deleteTerm,
   exportDatabase,
   findDuplicates,
   getDatabase,
   getDatabaseStats,
   getTermById,
+  hasDbAdminCredentials,
   importTerms,
   insertTerm,
   queryTerms,
   updateTerm,
+  verifyDbAdminPassword,
 } from './src/server/db.ts';
 import { CategoryName, ReviewStatus, TermEntry } from './src/types/glossary.ts';
-import { normalizeArabic } from './src/utils/arabic.ts';
 import {
   SAMPLE_READING_DOCUMENTS,
-  handleOcrExtraction,
   handleDeepExplanation,
+  handleOcrExtraction,
+  handlePronunciationFeedback,
   handleReaderChat,
 } from './src/server/readerRoutes.ts';
 
@@ -28,8 +37,134 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const GEMINI_MODEL = 'gemini-2.5-flash';
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'mawrid2026';
+
+const CONFIGURED_ADMIN_SECRET = (process.env.ADMIN_SECRET || '').trim();
+const CONFIGURED_ADMIN_PASSWORD_HASH = (process.env.ADMIN_PASSWORD_HASH || '').trim();
+const TOKEN_SECRET =
+  (process.env.SECRET_KEY || '').trim() || crypto.randomBytes(32).toString('hex');
+const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+const revokedTokenIds = new Set<string>();
+
+function timingSafeCompareText(a: string, b: string): boolean {
+  const da = crypto.createHash('sha256').update(a).digest();
+  const db = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(da, db);
+}
+
+function verifyConfiguredPasswordHash(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length === 3 && parts[0] === 'scrypt') {
+    const [, salt, hashHex] = parts;
+    try {
+      const derived = crypto.scryptSync(password, salt, 64);
+      const expected = Buffer.from(hashHex, 'hex');
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    } catch {
+      return false;
+    }
+  }
+  if (parts.length === 2) {
+    const [salt, hashHex] = parts;
+    try {
+      const derived = crypto.scryptSync(password, salt, 64);
+      const expected = Buffer.from(hashHex, 'hex');
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    } catch {
+      return false;
+    }
+  }
+  const shaHex = crypto.createHash('sha256').update(password).digest('hex');
+  return timingSafeCompareText(shaHex, storedHash);
+}
+
+function getAdminConfigMode(): 'env' | 'db' | 'unconfigured' {
+  if (CONFIGURED_ADMIN_SECRET || CONFIGURED_ADMIN_PASSWORD_HASH) return 'env';
+  if (hasDbAdminCredentials()) return 'db';
+  return 'unconfigured';
+}
+
+function verifyAdminPassword(password: string): boolean {
+  if (!password) return false;
+  if (CONFIGURED_ADMIN_PASSWORD_HASH) {
+    return verifyConfiguredPasswordHash(password, CONFIGURED_ADMIN_PASSWORD_HASH);
+  }
+  if (CONFIGURED_ADMIN_SECRET) {
+    return timingSafeCompareText(password, CONFIGURED_ADMIN_SECRET);
+  }
+  return verifyDbAdminPassword(password);
+}
+
+function createAdminToken(): string {
+  const now = Date.now();
+  const payload = {
+    role: 'admin',
+    jti: crypto.randomBytes(12).toString('hex'),
+    iat: now,
+    exp: now + ADMIN_TOKEN_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyAdminToken(token: string): { valid: boolean; jti?: string } {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return { valid: false };
+  const encoded = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!encoded || !sig) return { valid: false };
+
+  const expectedSig = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(encoded)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { valid: false };
+  }
+
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      role?: string;
+      jti?: string;
+      exp?: number;
+    };
+    if (payload.role !== 'admin' || !payload.jti || !payload.exp) {
+      return { valid: false };
+    }
+    if (Date.now() > payload.exp || revokedTokenIds.has(payload.jti)) {
+      return { valid: false };
+    }
+    return { valid: true, jti: payload.jti };
+  } catch {
+    return { valid: false };
+  }
+}
+
+function extractBearerToken(req: Request): string {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return '';
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+  const token = extractBearerToken(req);
+  const verified = token ? verifyAdminToken(token) : { valid: false };
+  if (!verified.valid) {
+    res.status(401).json({ error: 'Administrator authentication required.' });
+    return;
+  }
+  next();
+}
 
 const VALID_CATEGORIES: CategoryName[] = [
   'City and Transportation',
@@ -63,42 +198,90 @@ function checkRateLimit(ip: string): boolean {
   return true;
 }
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', version: '2.0.0' });
+    res.json({ status: 'ok', version: '2.1.0' });
   });
 
-  // Admin verification
-  app.post('/api/admin/verify', (req: Request, res: Response) => {
-    const password = String(req.body?.password || '');
-    if (password === ADMIN_SECRET) {
-      res.json({ success: true });
-    } else {
-      res.status(401).json({ error: 'Incorrect admin passcode.' });
+  // Admin status & auth endpoints
+  app.get('/api/admin/status', (_req: Request, res: Response) => {
+    const mode = getAdminConfigMode();
+    res.json({
+      configured: mode !== 'unconfigured',
+      mode,
+    });
+  });
+
+  app.post('/api/admin/setup', (req: Request, res: Response) => {
+    const mode = getAdminConfigMode();
+    if (mode !== 'unconfigured') {
+      res.status(409).json({
+        error: 'Admin password is already configured. Please sign in instead.',
+      });
+      return;
     }
+    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    if (password.length < 8) {
+      res.status(400).json({
+        error: 'Password must be at least 8 characters long.',
+      });
+      return;
+    }
+    const claimed = claimDbAdminPassword(password);
+    if (!claimed) {
+      res.status(409).json({
+        error: 'Admin password was already claimed.',
+      });
+      return;
+    }
+    const token = createAdminToken();
+    res.status(201).json({
+      token,
+      expiresIn: Math.floor(ADMIN_TOKEN_TTL_MS / 1000),
+    });
   });
 
-  // Database stats
-  app.get('/api/stats', (_req: Request, res: Response) => {
+  app.post('/api/admin/login', (req: Request, res: Response) => {
+    const mode = getAdminConfigMode();
+    if (mode === 'unconfigured') {
+      res.status(409).json({
+        error: 'Admin password has not been set up yet.',
+      });
+      return;
+    }
+    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+    if (!verifyAdminPassword(password)) {
+      res.status(401).json({ error: 'Incorrect administrator password.' });
+      return;
+    }
+    const token = createAdminToken();
+    res.json({
+      token,
+      expiresIn: Math.floor(ADMIN_TOKEN_TTL_MS / 1000),
+    });
+  });
+
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      const verified = verifyAdminToken(token);
+      if (verified.valid && verified.jti) {
+        revokedTokenIds.add(verified.jti);
+      }
+    }
+    res.json({ success: true });
+  });
+
+  app.get('/api/admin/verify', requireAdminAuth, (_req: Request, res: Response) => {
+    res.json({ authenticated: true });
+  });
+
+  // Database stats (admin protected)
+  app.get('/api/stats', requireAdminAuth, (_req: Request, res: Response) => {
     try {
       const stats = getDatabaseStats();
       res.json(stats);
@@ -107,15 +290,15 @@ async function createServer() {
     }
   });
 
-  // Query terms with full filters & pagination
+  // Query terms with full filters & pagination (public read)
   app.get('/api/terms', (req: Request, res: Response) => {
     try {
       const queryParam = req.query.query || req.query.q;
+      const statusParam = req.query.reviewStatus || req.query.status;
       const {
         category,
         subcategory,
         partOfSpeech,
-        reviewStatus,
         hasEgyptian,
         hasPlural,
         hasVerbForm,
@@ -130,7 +313,7 @@ async function createServer() {
         category: category ? String(category) : undefined,
         subcategory: subcategory ? String(subcategory) : undefined,
         partOfSpeech: partOfSpeech ? String(partOfSpeech) : undefined,
-        reviewStatus: reviewStatus ? String(reviewStatus) : undefined,
+        reviewStatus: statusParam ? String(statusParam) : undefined,
         hasEgyptian: hasEgyptian === 'true',
         hasPlural: hasPlural === 'true',
         hasVerbForm: hasVerbForm === 'true',
@@ -146,7 +329,7 @@ async function createServer() {
     }
   });
 
-  // Get single term by ID
+  // Get single term by ID (public read)
   app.get('/api/terms/:id', (req: Request, res: Response) => {
     const term = getTermById(req.params.id);
     if (!term) {
@@ -156,8 +339,8 @@ async function createServer() {
     res.json(term);
   });
 
-  // Create new term
-  app.post('/api/terms', (req: Request, res: Response) => {
+  // Create new term (admin protected)
+  app.post('/api/terms', requireAdminAuth, (req: Request, res: Response) => {
     try {
       const body = req.body;
       if (!body.english_term || !body.arabic_term) {
@@ -182,8 +365,8 @@ async function createServer() {
     }
   });
 
-  // Update term
-  app.put('/api/terms/:id', (req: Request, res: Response) => {
+  // Update term (admin protected)
+  app.put('/api/terms/:id', requireAdminAuth, (req: Request, res: Response) => {
     try {
       const updated = updateTerm(req.params.id, req.body);
       if (!updated) {
@@ -196,8 +379,8 @@ async function createServer() {
     }
   });
 
-  // Delete term
-  app.delete('/api/terms/:id', (req: Request, res: Response) => {
+  // Delete term (admin protected)
+  app.delete('/api/terms/:id', requireAdminAuth, (req: Request, res: Response) => {
     try {
       deleteTerm(req.params.id);
       res.json({ success: true });
@@ -206,8 +389,8 @@ async function createServer() {
     }
   });
 
-  // Quick review status update
-  app.post('/api/terms/:id/status', (req: Request, res: Response) => {
+  // Quick review status update (admin protected)
+  app.post('/api/terms/:id/status', requireAdminAuth, (req: Request, res: Response) => {
     try {
       const status = req.body?.status as ReviewStatus;
       if (!['approved', 'needs_review', 'flagged'].includes(status)) {
@@ -225,8 +408,8 @@ async function createServer() {
     }
   });
 
-  // Import batch endpoint (handles rawContent, CSV, TSV, JSON, audit-only preview, and direct array)
-  app.post('/api/import', (req: Request, res: Response) => {
+  // Import batch endpoint (admin protected)
+  app.post('/api/import', requireAdminAuth, (req: Request, res: Response) => {
     try {
       let items: Array<Partial<TermEntry>> = [];
       const { rawContent, targetCategory, defaultSubcategory, auditOnly } = req.body || {};
@@ -332,8 +515,8 @@ async function createServer() {
     }
   });
 
-  // Export endpoint
-  app.get('/api/export', (req: Request, res: Response) => {
+  // Export endpoint (admin protected)
+  app.get('/api/export', requireAdminAuth, (req: Request, res: Response) => {
     try {
       const format = (req.query.format as 'json' | 'csv') || 'json';
       const category = req.query.category ? String(req.query.category) : undefined;
@@ -397,8 +580,8 @@ async function createServer() {
       const prompt = `Create a high-precision, scholarly bilingual English-to-Arabic terminology entry for: "${query}".
 ${requestedCategory ? `Assign to category: "${requestedCategory}".` : 'Select the single best category from: City and Transportation, Basic Verbs, Clothing, Crime and Punishment, Religion, Sports and Hobbies, Technology, War, Work and Money.'}`;
 
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateContentWithResilience(ai, {
+        thinkingLevel: ThinkingLevel.LOW,
         contents: prompt,
         config: {
           systemInstruction: `You are an expert English-Arabic terminologist, dialectologist, and lexicographer specializing in Modern Standard Arabic (MSA) and Egyptian Arabic.
@@ -521,8 +704,12 @@ Rules:
       res.json({ term: inserted });
     } catch (error) {
       console.error('Error generating term with Gemini:', error);
-      res.status(500).json({
-        error: 'Unable to generate the term right now. Please try again in a moment.',
+      const formatted = formatClientGeminiError(
+        error,
+        'Unable to generate the term right now. Please try again in a moment.'
+      );
+      res.status(formatted.httpStatus).json({
+        error: formatted.error,
       });
     }
   });
@@ -595,8 +782,8 @@ Rules:
 ${conversationSummary ? `Recent conversation:\n${conversationSummary}\n\n` : ''}Student question (preferred UI language: ${lang}): ${message}`;
 
     try {
-      const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const response = await generateContentWithResilience(ai, {
+        thinkingLevel: ThinkingLevel.LOW,
         contents: prompt,
         config: {
           systemInstruction: `You are the Mawrid Arabic Study Assistant — an expert in Arabic linguistics, Modern Standard Arabic (Fusha), and Egyptian colloquial Arabic.
@@ -638,8 +825,12 @@ Guidelines:
       });
     } catch (error) {
       console.error('Error in AI tutor route:', error);
-      res.status(500).json({
-        error: 'The Arabic Study Tutor is temporarily unavailable. Please try again shortly.',
+      const formatted = formatClientGeminiError(
+        error,
+        'The Arabic Study Tutor is temporarily unavailable. Please try again shortly.'
+      );
+      res.status(formatted.httpStatus).json({
+        error: formatted.error,
       });
     }
   });
@@ -659,6 +850,17 @@ Guidelines:
 
   app.post('/api/reader/chat', (req: Request, res: Response) => {
     void handleReaderChat(req, res);
+  });
+
+  app.post('/api/reader/pronunciation-feedback', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many pronunciation checks. Please wait a minute and try again.',
+      });
+      return;
+    }
+    void handlePronunciationFeedback(req, res);
   });
 
   // Serve Frontend

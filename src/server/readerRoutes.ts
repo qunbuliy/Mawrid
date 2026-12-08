@@ -1,24 +1,12 @@
 import { Request, Response } from 'express';
-import { GoogleGenAI, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import { DeepExplanation, ExplanationLevel, ReadingDocument } from '../types/glossary.ts';
 import { queryTerms } from './db.ts';
-
-const GEMINI_MODEL = 'gemini-2.5-flash';
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+import {
+  formatClientGeminiError,
+  generateContentWithResilience,
+  getGeminiClient,
+} from './geminiClient.ts';
 
 // ==========================================
 // Sample Classical and Modern Arabic Texts
@@ -131,8 +119,9 @@ Rules:
     const cleanBase64 = base64.includes(',') ? base64.split(',')[1] : base64;
     const resolvedMime = mimeType || (fileName?.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const response = await generateContentWithResilience(ai, {
+      thinkingLevel: ThinkingLevel.LOW,
+      timeoutMs: 25_000,
       contents: [
         {
           inlineData: {
@@ -179,9 +168,12 @@ Rules:
     });
   } catch (error: any) {
     console.error('Error in handleOcrExtraction:', error);
-    res.status(500).json({
-      error: 'Unable to extract text from this document. Please try a clearer page or text file.',
-      details: error.message,
+    const formatted = formatClientGeminiError(
+      error,
+      'Unable to extract text from this document. Please try a clearer page or text file.'
+    );
+    res.status(formatted.httpStatus).json({
+      error: formatted.error,
     });
   }
 }
@@ -252,25 +244,29 @@ Provide a deep, rigorous, multi-layered scholarly analysis across all 11 require
 
     const systemInstruction = `You are the Mawrid Chief Arabic Scholar and AI Reading Tutor — an authority in Classical Arabic (الفصحى التراثية), Modern Standard Arabic, Arabic philology (فقه اللغة), grammar (النحو والصرف), semantics (علم الدلالة), rhetoric (البلاغة العربية), and Egyptian dialectology.
 
+LANGUAGE REQUIREMENT:
+- Write all explanations, translations, grammar commentary, rhetorical analysis, historical context, dialect comparisons, and comprehension questions in clear, natural English tailored for English-speaking learners, always including vocalized Arabic (with full tashkeel) and transliteration as inline examples.
+
 LEVEL CALIBRATION:
 - "beginner": Clear, accessible English translations, step-by-step grammatical breakdown, transliteration, and simple examples.
-- "intermediate": Balanced academic depth, detailed i'rab (إعراب), morphological roots (جذور وأوزان), literary devices, and cultural context.
+- "intermediate": Balanced academic depth, detailed i'rab (إعراب) explained in English alongside Arabic terms, morphological roots (جذور وأوزان), literary devices, and cultural context.
 - "advanced": Scholarly rigor, classical dictionary citations (Lisan al-Arab, Taj al-Arus), nuanced poetic meter, deep rhetorical subtleties (استعارة تصريحية ومكنية، جناس، طباق), historical intellectual debates, and comparative dialect analysis.
 
 DIMENSIONS TO COVER:
 1. translation: Accurate English, literal word-for-word, contextual meaning, and difficult idioms.
-2. vocabulary: Array of words with root (جذر), wazn (وزن), part of speech, definition, singular/plural, and contextual sense.
-3. grammar_morphology: Complete i'rab (الإعراب), sentence structure (فعل وفاعل ومبتدأ وخبر), and verb derivations (Forms I-X).
-4. semantics: Literal vs figurative (حقيقة ومجاز), semantic shift over time, synonyms (مرادفات), and antonyms (أضداد).
-5. rhetoric: Literary devices (تشبيه، استعارة، كناية), badee (محسنات بديعية), author tone and imagery.
+2. vocabulary: Array of words with root (جذر), wazn (وزن), part of speech, English meaning, singular/plural, and contextual sense.
+3. grammar_morphology: Complete i'rab (الإعراب) explained in clear English, sentence structure (subject, verb, predicate), and verb derivations (Forms I-X).
+4. semantics: Literal vs figurative meaning, semantic shift over time, Arabic synonyms (مرادفات), and antonyms (أضداد).
+5. rhetoric: Literary devices (simile, metaphor, metonymy), badee ornaments, author tone and imagery explained in English.
 6. historical_background: Historical era, author context, intellectual allusions, and classical references.
 7. contextual_interpretation: Author's central thesis, relation to surrounding text, and underlying argument.
-8. dialect_comparison: Comparison of the phrase between Modern Standard Arabic and Egyptian Arabic (العامية المصرية) if applicable.
-9. review_questions: 2-3 comprehension questions to test the student.
+8. dialect_comparison: Comparison of the phrase between Modern Standard Arabic and Egyptian Arabic (العامية المصرية) in English with transliteration.
+9. review_questions: 2-3 comprehension questions and model answers in English (with optional Arabic prompt).
 10. glossary_candidate: A structured entry for saving this term to the student's personal glossary.`;
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const response = await generateContentWithResilience(ai, {
+      thinkingLevel: expLevel === 'advanced' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
+      timeoutMs: 25_000,
       contents: prompt,
       config: {
         systemInstruction,
@@ -388,9 +384,12 @@ DIMENSIONS TO COVER:
     res.json(parsed as DeepExplanation);
   } catch (error: any) {
     console.error('Error in handleDeepExplanation:', error);
-    res.status(500).json({
-      error: 'Unable to analyze the selected Arabic text right now. Please try again.',
-      details: error.message,
+    const formatted = formatClientGeminiError(
+      error,
+      'Unable to analyze the selected Arabic text right now. Please try again.'
+    );
+    res.status(formatted.httpStatus).json({
+      error: formatted.error,
     });
   }
 }
@@ -433,18 +432,19 @@ export async function handleReaderChat(req: Request, res: Response) {
       conversationContext ? `Recent Chat:\n${conversationContext}\n\n` : ''
     }Student Question (Level: ${level}): "${message.trim()}"`;
 
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const response = await generateContentWithResilience(ai, {
+      thinkingLevel: ThinkingLevel.LOW,
       contents: prompt,
       config: {
-        systemInstruction: `You are the Mawrid Arabic Reading Companion and Academic Tutor.
+        systemInstruction: `You are the Mawrid Arabic Reading Companion and Academic Tutor for English-speaking learners.
 Your mission is to guide students, researchers, and learners through difficult classical and modern Arabic texts.
 Guidelines:
-1. Answer strictly based on the provided document context and passage.
-2. Explain difficult terms step by step, citing roots, grammar (إعراب), and rhetoric (بلاغة).
-3. If the passage is ambiguous or context is insufficient, explicitly state that.
-4. Distinguish between the author's stated words and your interpretative commentary.
-5. Provide vocalized Arabic (with tashkeel) and clear English explanations appropriate for level: ${level}.`,
+1. Respond in clear, structured English while quoting vocalized Arabic (with full tashkeel) and transliteration for every Arabic word or phrase you reference.
+2. Answer strictly based on the provided document context and passage.
+3. Explain difficult terms step by step, citing roots, grammar (i'rab), and rhetoric (balagha) in plain English.
+4. If the passage is ambiguous or context is insufficient, explicitly state that.
+5. Distinguish between the author's stated words and your interpretative commentary.
+6. Calibrate explanation depth for level: ${level}.`,
       },
     });
 
@@ -452,9 +452,120 @@ Guidelines:
     res.json({ reply });
   } catch (error: any) {
     console.error('Error in handleReaderChat:', error);
-    res.status(500).json({
-      error: 'The Reading Tutor is momentarily unavailable. Please retry in a few seconds.',
-      details: error.message,
+    const formatted = formatClientGeminiError(
+      error,
+      'The Reading Tutor is momentarily unavailable. Please retry in a few seconds.'
+    );
+    res.status(formatted.httpStatus).json({
+      error: formatted.error,
     });
   }
 }
+
+// ==========================================
+// AI Pronunciation Feedback & Coaching
+// ==========================================
+export async function handlePronunciationFeedback(req: Request, res: Response) {
+  try {
+    const {
+      targetArabic,
+      targetTransliteration,
+      spokenInput,
+      egyptianArabic,
+    } = req.body || {};
+
+    if (!targetArabic || typeof targetArabic !== 'string' || !targetArabic.trim()) {
+      res.status(400).json({ error: 'Target Arabic text is required for pronunciation feedback.' });
+      return;
+    }
+
+    if (!spokenInput || typeof spokenInput !== 'string' || !spokenInput.trim()) {
+      res.status(400).json({ error: 'Please speak or type your pronunciation attempt first.' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured. Add GEMINI_API_KEY in Settings > Secrets to enable pronunciation feedback.',
+      });
+      return;
+    }
+
+    const prompt = `Target Arabic phrase: "${targetArabic.trim()}"
+Target transliteration: "${(targetTransliteration || '').trim()}"
+${egyptianArabic ? `Egyptian Arabic equivalent (if relevant): "${egyptianArabic}"\n` : ''}Learner's spoken/typed attempt: "${spokenInput.trim()}"
+
+Evaluate the learner's attempt and provide practical, encouraging English pronunciation coaching.`;
+
+    const response = await generateContentWithResilience(ai, {
+      thinkingLevel: ThinkingLevel.LOW,
+      contents: prompt,
+      config: {
+        systemInstruction: `You are an expert Arabic phonetics and pronunciation coach for English speakers.
+Rules:
+1. Compare the learner's attempt (which may come from Arabic speech-to-text or typed Latin transliteration) against the target vocalized Arabic.
+2. Provide ALL coaching, explanations, and articulation tips in clear, supportive English.
+3. Highlight emphatic consonants (ص ض ط ظ), guttural letters (ع ح غ خ ق), vowel length, shadda (gemination), and stress placement in plain English terms an English speaker can immediately apply.
+4. Set assessmentLabel strictly to one of: "Accurate", "Close", or "Needs Practice".
+5. Set accuracyScore as an integer 0-100.`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            accuracyScore: { type: Type.INTEGER },
+            assessmentLabel: { type: Type.STRING },
+            feedbackEn: { type: Type.STRING },
+            syllableBreakdown: { type: Type.STRING },
+            articulationTips: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+            correctedArabic: { type: Type.STRING },
+            correctedTransliteration: { type: Type.STRING },
+          },
+          required: [
+            'accuracyScore',
+            'assessmentLabel',
+            'feedbackEn',
+            'syllableBreakdown',
+            'articulationTips',
+            'correctedArabic',
+            'correctedTransliteration',
+          ],
+        },
+      },
+    });
+
+    const raw = (response.text ?? '').trim();
+    const parsed = JSON.parse(raw || '{}');
+    const normalizedLabel =
+      parsed.assessmentLabel === 'Accurate' ||
+      parsed.assessmentLabel === 'Close' ||
+      parsed.assessmentLabel === 'Needs Practice'
+        ? parsed.assessmentLabel
+        : 'Close';
+
+    res.json({
+      accuracyScore: Math.max(0, Math.min(100, Number(parsed.accuracyScore) || 75)),
+      assessmentLabel: normalizedLabel,
+      feedbackEn: String(parsed.feedbackEn || 'Good effort! Focus on vowel length and clear consonant articulation.'),
+      syllableBreakdown: String(parsed.syllableBreakdown || targetTransliteration || targetArabic),
+      articulationTips: Array.isArray(parsed.articulationTips)
+        ? parsed.articulationTips.map(String).filter(Boolean)
+        : [],
+      correctedArabic: String(parsed.correctedArabic || targetArabic),
+      correctedTransliteration: String(parsed.correctedTransliteration || targetTransliteration || ''),
+    });
+  } catch (error: any) {
+    console.error('Error in handlePronunciationFeedback:', error);
+    const formatted = formatClientGeminiError(
+      error,
+      'Unable to evaluate pronunciation right now. Please try again shortly.'
+    );
+    res.status(formatted.httpStatus).json({
+      error: formatted.error,
+    });
+  }
+}
+

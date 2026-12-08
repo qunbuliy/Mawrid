@@ -43,16 +43,13 @@ export function StudyListDrawer({
     });
   }, [savedTerms, filterCat, query]);
 
-  function handleShareListWhatsApp() {
-    if (savedTerms.length === 0) return;
-    const lines = [
-      `*Mawrid Personal Study List (${savedTerms.length} terms)*`,
-      '',
-    ];
+  const listWhatsappUrl = useMemo(() => {
+    if (savedTerms.length === 0) return '#';
+    const lines = [`*Mawrid Personal Study List (${savedTerms.length} terms)*`, ''];
     filtered.slice(0, 20).forEach((item, idx) => {
       let line = `${idx + 1}. *${item.arabic_term}* (${item.transliteration}) — ${item.english_term}`;
       if (item.egyptian_arabic) {
-        line += ` [🇪🇬 ${item.egyptian_arabic}]`;
+        line += ` [Egyptian: ${item.egyptian_arabic}]`;
       }
       lines.push(line);
     });
@@ -61,23 +58,20 @@ export function StudyListDrawer({
     }
     lines.push('');
     lines.push('Study with Mawrid Arabic Terminology Studio');
+    return `https://api.whatsapp.com/send?text=${encodeURIComponent(lines.join('\n'))}`;
+  }, [savedTerms.length, filtered]);
 
-    const text = encodeURIComponent(lines.join('\n'));
-    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
-  }
-
-  function handleShareSingleWhatsApp(term: TermEntry) {
+  function getSingleWhatsappUrl(term: TermEntry) {
     const lines = [
       `*Mawrid Arabic: ${term.english_term}*`,
-      `📖 *${term.arabic_term}* (${term.transliteration})`,
-      `📁 ${term.category} · ${term.subcategory || 'General'}`,
-      term.egyptian_arabic ? `🇪🇬 Egyptian: ${term.egyptian_arabic}` : '',
-      `💬 ${term.example_ar}`,
+      `*${term.arabic_term}* (${term.transliteration})`,
+      `${term.category} · ${term.subcategory || 'General'}`,
+      term.egyptian_arabic ? `Egyptian: ${term.egyptian_arabic}` : '',
+      term.example_ar,
       `"${term.example_en}"`,
     ].filter(Boolean);
 
-    const text = encodeURIComponent(lines.join('\n'));
-    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener,noreferrer');
+    return `https://api.whatsapp.com/send?text=${encodeURIComponent(lines.join('\n'))}`;
   }
 
   if (!open) return null;
@@ -92,18 +86,19 @@ export function StudyListDrawer({
       }}
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex justify-end"
     >
-      <div className="w-full max-w-lg h-full bg-[#FAF9F6] dark:bg-[#121517] border-s border-[#E5E3DC] dark:border-[#2C3338] flex flex-col shadow-2xl">
-        {/* Header */}
-        <div className="p-5 sm:p-6 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21] flex items-start justify-between gap-4">
+      <div className="w-full max-w-lg h-full bg-[#F7FAFE] dark:bg-[#0D1622] border-s border-[#D6E4F0] dark:border-[#233852] flex flex-col shadow-2xl">
+        <div className="p-5 sm:p-6 border-b border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] flex items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <Bookmark className="w-4 h-4 text-[#0F4C5C] dark:text-[#2DD4BF]" />
-              <h2 className="text-lg font-bold">{t.studyListHeading}</h2>
-              <span className="text-xs font-medium text-[#687377] dark:text-[#939CA3] tabular-nums">
+              <Bookmark className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+              <h2 className="text-lg font-bold text-[#123B5D] dark:text-white">
+                {t.studyListHeading}
+              </h2>
+              <span className="text-xs font-medium text-[#526377] dark:text-[#94A3B8] tabular-nums">
                 ({savedTerms.length})
               </span>
             </div>
-            <p className="mt-1 text-xs text-[#4A5558] dark:text-[#C2C8CC]">
+            <p className="mt-1 text-xs text-[#435568] dark:text-[#CBD5E1]">
               {t.studyListSubtitle}
             </p>
           </div>
@@ -111,40 +106,39 @@ export function StudyListDrawer({
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338]"
+            className="h-10 w-10 inline-flex items-center justify-center rounded-lg border border-[#D6E4F0] dark:border-[#233852]"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* WhatsApp Share Study List Button */}
         {savedTerms.length > 0 && (
-          <div className="px-5 py-3 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6] dark:bg-[#121517] flex items-center justify-between">
-            <span className="text-xs text-[#687377] dark:text-[#939CA3]">
+          <div className="px-5 py-3 border-b border-[#D6E4F0] dark:border-[#233852] bg-[#EAF4FF]/60 dark:bg-[#1A2B40] flex items-center justify-between">
+            <span className="text-xs text-[#526377] dark:text-[#94A3B8]">
               {filtered.length} terms in review
             </span>
-            <button
-              type="button"
-              onClick={handleShareListWhatsApp}
-              className="text-xs font-semibold text-[#25D366] hover:underline inline-flex items-center gap-1.5"
+            <a
+              href={listWhatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-semibold text-[#16A34A] dark:text-[#4ADE80] hover:underline inline-flex items-center gap-1.5"
             >
               <MessageCircle className="w-3.5 h-3.5" />
               <span>{t.shareWhatsAppStudy}</span>
-            </button>
+            </a>
           </div>
         )}
 
-        {/* Search & Category filter */}
         {savedTerms.length > 0 && (
-          <div className="p-4 border-b border-[#E5E3DC] dark:border-[#2C3338] space-y-3 bg-white/70 dark:bg-[#1A1E21]/70">
+          <div className="p-4 border-b border-[#D6E4F0] dark:border-[#233852] space-y-3 bg-white/80 dark:bg-[#132030]/80">
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute start-3 w-4 h-4 text-[#687377] dark:text-[#939CA3]" />
+              <Search className="pointer-events-none absolute start-3 w-4 h-4 text-[#526377] dark:text-[#94A3B8]" />
               <input
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="w-full h-10 ps-9 pe-3 rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] bg-[#FAF9F6] dark:bg-[#121517] text-sm"
+                className="w-full h-10 ps-9 pe-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] text-sm"
               />
             </div>
 
@@ -154,8 +148,8 @@ export function StudyListDrawer({
                 onClick={() => setFilterCat('')}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
                   filterCat === ''
-                    ? 'bg-[#0F4C5C] text-white'
-                    : 'bg-[#F3F2EE] dark:bg-[#22272B] text-[#4A5558] dark:text-[#C2C8CC]'
+                    ? 'bg-[#1769AA] text-white'
+                    : 'bg-[#EAF4FF] dark:bg-[#1A2B40] text-[#435568] dark:text-[#CBD5E1]'
                 }`}
               >
                 {t.allCategories}
@@ -167,8 +161,8 @@ export function StudyListDrawer({
                   onClick={() => setFilterCat((prev) => (prev === cat.name ? '' : cat.name))}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
                     filterCat === cat.name
-                      ? 'bg-[#0F4C5C] text-white'
-                      : 'bg-[#F3F2EE] dark:bg-[#22272B] text-[#4A5558] dark:text-[#C2C8CC]'
+                      ? 'bg-[#1769AA] text-white'
+                      : 'bg-[#EAF4FF] dark:bg-[#1A2B40] text-[#435568] dark:text-[#CBD5E1]'
                   }`}
                 >
                   {cat.name}
@@ -178,15 +172,14 @@ export function StudyListDrawer({
           </div>
         )}
 
-        {/* Saved Terms List */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
           {savedTerms.length === 0 ? (
-            <div className="rounded-xl p-6 text-center bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
-              <p className="text-sm text-[#4A5558] dark:text-[#C2C8CC]">{t.studyListEmpty}</p>
+            <div className="rounded-xl p-6 text-center bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
+              <p className="text-sm text-[#435568] dark:text-[#CBD5E1]">{t.studyListEmpty}</p>
             </div>
           ) : filtered.length === 0 ? (
-            <div className="rounded-xl p-6 text-center bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
-              <p className="text-sm text-[#4A5558] dark:text-[#C2C8CC]">{t.noResultsTitle}</p>
+            <div className="rounded-xl p-6 text-center bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
+              <p className="text-sm text-[#435568] dark:text-[#CBD5E1]">{t.noResultsTitle}</p>
             </div>
           ) : (
             filtered.map((item) => {
@@ -195,7 +188,7 @@ export function StudyListDrawer({
               return (
                 <div
                   key={item.id}
-                  className="rounded-xl p-4 bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338] space-y-2.5"
+                  className="rounded-xl p-4 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <button
@@ -203,25 +196,26 @@ export function StudyListDrawer({
                       onClick={() => onInspect(item)}
                       className="text-start flex-1 group"
                     >
-                      <span className="text-xs text-[#687377] dark:text-[#939CA3]">
-                        {item.category} {item.subcategory ? `· ${item.subcategory}` : ''} · {item.part_of_speech}
+                      <span className="text-xs text-[#526377] dark:text-[#94A3B8]">
+                        {item.category} {item.subcategory ? `· ${item.subcategory}` : ''} ·{' '}
+                        {item.part_of_speech}
                       </span>
                       <p
-                        className="font-arabic text-xl font-semibold text-[#0F4C5C] dark:text-[#2DD4BF] mt-0.5"
+                        className="font-arabic text-xl font-semibold text-[#1769AA] dark:text-[#38BDF8] mt-0.5"
                         dir="rtl"
                       >
                         {item.arabic_term}
                       </p>
-                      <p className="text-sm font-semibold group-hover:underline">
+                      <p className="text-sm font-semibold text-[#123B5D] dark:text-white group-hover:underline">
                         {item.english_term}{' '}
-                        <span className="font-normal italic text-[#687377] dark:text-[#939CA3]">
+                        <span className="font-normal italic text-[#526377] dark:text-[#94A3B8]">
                           · {item.transliteration}
                         </span>
                       </p>
 
                       {item.egyptian_arabic && (
-                        <p className="text-xs text-[#0F4C5C] dark:text-[#2DD4BF] font-medium mt-1">
-                          🇪🇬 {item.egyptian_arabic}
+                        <p className="text-xs text-[#1769AA] dark:text-[#38BDF8] font-medium mt-1">
+                          Egyptian: {item.egyptian_arabic}
                         </p>
                       )}
                     </button>
@@ -231,30 +225,27 @@ export function StudyListDrawer({
                         type="button"
                         onClick={() => onSpeak(item.arabic_term, speakKey)}
                         aria-label={isSpeaking ? t.stopAudio : t.listenTerm}
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] hover:border-[#0F4C5C]"
+                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#D6E4F0] dark:border-[#233852] hover:border-[#1769AA]"
                       >
-                        {isSpeaking ? (
-                          <Square className="w-3.5 h-3.5" />
-                        ) : (
-                          <Volume2 className="w-3.5 h-3.5" />
-                        )}
+                        {isSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleShareSingleWhatsApp(item)}
+                      <a
+                        href={getSingleWhatsappUrl(item)}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         aria-label="Share term via WhatsApp"
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] text-[#25D366] hover:bg-[#25D366]/10"
+                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#D6E4F0] dark:border-[#233852] text-[#16A34A] hover:bg-[#16A34A]/10"
                       >
                         <MessageCircle className="w-3.5 h-3.5" />
-                      </button>
+                      </a>
 
                       <button
                         type="button"
                         onClick={() => onRemove(item)}
                         aria-label={`${t.removeTerm} ${item.english_term}`}
                         title={t.removeTerm}
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] text-[#687377] hover:text-red-600 dark:hover:text-red-400"
+                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[#D6E4F0] dark:border-[#233852] text-[#526377] hover:text-rose-600 dark:hover:text-rose-400"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

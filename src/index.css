@@ -2,33 +2,37 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg-canvas: #FAF9F6;
+  --bg-canvas: #F7FAFE;
   --bg-surface: #FFFFFF;
-  --bg-subtle: #F3F2EE;
-  --border-hairline: #E5E3DC;
-  --text-primary: #141B1D;
-  --text-secondary: #4A5558;
-  --text-muted: #687377;
-  --accent-teal: #0F4C5C;
-  --accent-gold: #9A7209;
+  --bg-subtle: #EAF4FF;
+  --border-hairline: #D6E4F0;
+  --text-primary: #263445;
+  --text-secondary: #435568;
+  --text-muted: #526377;
+  --accent-blue: #1769AA;
+  --accent-blue-dark: #123B5D;
+  --accent-green: #16A34A;
+  --accent-green-hover: #15803D;
 }
 
 html.dark {
-  --bg-canvas: #121517;
-  --bg-surface: #1A1E21;
-  --bg-subtle: #22272B;
-  --border-hairline: #2C3338;
-  --text-primary: #F3F4F6;
-  --text-secondary: #C2C8CC;
-  --text-muted: #939CA3;
-  --accent-teal: #2DD4BF;
-  --accent-gold: #EAB308;
+  --bg-canvas: #0D1622;
+  --bg-surface: #132030;
+  --bg-subtle: #1A2B40;
+  --border-hairline: #233852;
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --accent-blue: #38BDF8;
+  --accent-blue-dark: #60A5FA;
+  --accent-green: #22C55E;
+  --accent-green-hover: #16A34A;
 }
 
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
 }
 
 .font-arabic {

@@ -1,10 +1,9 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import {
   BookMarked,
   Download,
   Edit2,
   FileSpreadsheet,
-  FileText,
   Search,
   Trash2,
   Volume2,
@@ -79,6 +78,7 @@ export function PersonalGlossaryDrawer({
     link.href = url;
     link.download = `mawrid_personal_glossary_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
+    URL.revokeObjectURL(url);
   }
 
   function exportJSON() {
@@ -88,6 +88,7 @@ export function PersonalGlossaryDrawer({
     link.href = url;
     link.download = `mawrid_personal_glossary_${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
+    URL.revokeObjectURL(url);
   }
 
   function startEditNote(entry: PersonalGlossaryEntry) {
@@ -106,19 +107,18 @@ export function PersonalGlossaryDrawer({
       aria-modal="true"
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end"
     >
-      <div className="w-full max-w-xl h-full bg-white dark:bg-[#1A1E21] border-s border-[#E5E3DC] dark:border-[#2C3338] shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
-        {/* Header */}
-        <div className="p-5 border-b border-[#E5E3DC] dark:border-[#2C3338] flex items-center justify-between gap-3 bg-[#FAF9F6] dark:bg-[#15191C]">
+      <div className="w-full max-w-xl h-full bg-white dark:bg-[#132030] border-s border-[#D6E4F0] dark:border-[#233852] shadow-2xl flex flex-col overflow-hidden">
+        <div className="p-5 border-b border-[#D6E4F0] dark:border-[#233852] flex items-center justify-between gap-3 bg-[#F7FAFE] dark:bg-[#0D1622]">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-[#0F4C5C]/10 dark:bg-[#2DD4BF]/15 flex items-center justify-center text-[#0F4C5C] dark:text-[#2DD4BF]">
+            <div className="h-9 w-9 rounded-xl bg-[#EAF4FF] dark:bg-[#1A2B40] flex items-center justify-center text-[#1769AA] dark:text-[#38BDF8]">
               <BookMarked className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#141B1D] dark:text-white">
-                معجمي الشخصي (Personal Arabic Glossary)
+              <h2 className="text-base font-bold text-[#123B5D] dark:text-white">
+                Personal Arabic Glossary
               </h2>
-              <p className="text-xs text-[#687377] dark:text-[#939CA3]">
-                {entries.length} مصطلحًا محفوظًا من القراءات والتحليلات
+              <p className="text-xs text-[#526377] dark:text-[#94A3B8]">
+                {entries.length} saved words & notes from your readings
               </p>
             </div>
           </div>
@@ -129,16 +129,16 @@ export function PersonalGlossaryDrawer({
                 <button
                   type="button"
                   onClick={exportCSV}
-                  title="تصدير كملف CSV"
-                  className="h-8 w-8 rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] inline-flex items-center justify-center text-xs text-[#4A5558] dark:text-[#C2C8CC] hover:bg-[#F3F2EE] dark:hover:bg-[#22272B]"
+                  title="Export as CSV"
+                  className="h-8 w-8 rounded-lg border border-[#D6E4F0] dark:border-[#233852] inline-flex items-center justify-center text-xs text-[#435568] dark:text-[#CBD5E1] hover:bg-[#EAF4FF] dark:hover:bg-[#1A2B40]"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
                   onClick={exportJSON}
-                  title="تصدير كملف JSON"
-                  className="h-8 w-8 rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] inline-flex items-center justify-center text-xs text-[#4A5558] dark:text-[#C2C8CC] hover:bg-[#F3F2EE] dark:hover:bg-[#22272B]"
+                  title="Export as JSON"
+                  className="h-8 w-8 rounded-lg border border-[#D6E4F0] dark:border-[#233852] inline-flex items-center justify-center text-xs text-[#435568] dark:text-[#CBD5E1] hover:bg-[#EAF4FF] dark:hover:bg-[#1A2B40]"
                 >
                   <Download className="w-4 h-4" />
                 </button>
@@ -147,61 +147,59 @@ export function PersonalGlossaryDrawer({
             <button
               type="button"
               onClick={onClose}
-              className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#687377] hover:text-[#141B1D] dark:hover:text-white"
+              className="h-8 w-8 rounded-lg inline-flex items-center justify-center text-[#526377] hover:text-[#123B5D] dark:hover:text-white"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Search Bar */}
-        <div className="p-3 border-b border-[#E5E3DC] dark:border-[#2C3338] bg-[#F9F8F5] dark:bg-[#171A1D]">
+        <div className="p-3 border-b border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]">
           <div className="relative">
-            <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-[#687377] dark:text-[#939CA3]" />
+            <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-[#526377] dark:text-[#94A3B8]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="ابحث في معجمك بالكلمة أو الجذر أو المصدر..."
-              className="w-full h-9 ps-9 pe-3 rounded-lg border border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21] text-xs focus:outline-none focus:border-[#0F4C5C] dark:focus:border-[#2DD4BF]"
+              placeholder="Search your saved words, roots, or notes..."
+              className="w-full h-9 ps-9 pe-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] text-xs focus:outline-none focus:border-[#1769AA]"
             />
           </div>
         </div>
 
-        {/* Entries List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {filtered.length === 0 ? (
             <div className="py-12 text-center space-y-2">
-              <BookMarked className="w-8 h-8 text-[#687377] dark:text-[#939CA3] mx-auto opacity-50" />
-              <p className="text-sm font-semibold text-[#141B1D] dark:text-white">
-                {entries.length === 0 ? 'معجمك الشخصي فارغ حاليًا' : 'لا توجد نتائج مطابقة لبحثك'}
+              <BookMarked className="w-8 h-8 text-[#526377] dark:text-[#94A3B8] mx-auto opacity-50" />
+              <p className="text-sm font-semibold text-[#123B5D] dark:text-white">
+                {entries.length === 0 ? 'Your Personal Glossary is empty' : 'No matching entries found'}
               </p>
-              <p className="text-xs text-[#687377] dark:text-[#939CA3] max-w-xs mx-auto">
-                أثناء قراءة أي نص عربي في المعلم القرائي، ظلل الكلمة واضغط «حفظ في معجمي الشخصي» لتخزينها مع جذرها وإعرابها.
+              <p className="text-xs text-[#526377] dark:text-[#94A3B8] max-w-xs mx-auto">
+                Highlight any Arabic word in the Reading Tutor and click “Save to Personal Glossary” to keep it with roots and grammar notes.
               </p>
             </div>
           ) : (
             filtered.map((item) => (
               <div
                 key={item.id}
-                className="rounded-xl p-4 bg-[#FAF9F6] dark:bg-[#15191C] border border-[#E5E3DC] dark:border-[#2C3338] space-y-2.5 transition-shadow hover:shadow-xs"
+                className="rounded-xl p-4 bg-[#F7FAFE] dark:bg-[#0D1622] border border-[#D6E4F0] dark:border-[#233852] space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <p dir="rtl" className="font-arabic text-xl font-bold text-[#0F4C5C] dark:text-[#2DD4BF]">
+                      <p dir="rtl" className="font-arabic text-xl font-bold text-[#1769AA] dark:text-[#38BDF8]">
                         {item.arabic_word}
                       </p>
                       <button
                         type="button"
                         onClick={() => speakArabic(item.arabic_word)}
-                        className="text-[#687377] hover:text-[#0F4C5C] dark:hover:text-[#2DD4BF]"
-                        title="استماع"
+                        className="text-[#526377] hover:text-[#1769AA] dark:hover:text-[#38BDF8]"
+                        title="Listen"
                       >
                         <Volume2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <h3 className="text-sm font-semibold text-[#141B1D] dark:text-white">
+                    <h3 className="text-sm font-semibold text-[#123B5D] dark:text-white">
                       {item.english_meaning}
                     </h3>
                   </div>
@@ -209,88 +207,88 @@ export function PersonalGlossaryDrawer({
                   <button
                     type="button"
                     onClick={() => onRemove(item.id)}
-                    className="text-[#687377] hover:text-rose-600 transition-colors p-1"
-                    title="حذف من المعجم"
+                    className="text-[#526377] hover:text-rose-600 transition-colors p-1"
+                    title="Remove entry"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {/* Badges: Root, Morphology, Source */}
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#526377] dark:text-[#94A3B8]">
                   {item.root && (
-                    <span className="px-2 py-0.5 rounded bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
-                      جذر: <strong className="font-arabic">{item.root}</strong>
+                    <span>
+                      Root: <strong className="font-arabic text-[#123B5D] dark:text-white">{item.root}</strong>
                     </span>
                   )}
                   {item.morphological_form && (
-                    <span className="px-2 py-0.5 rounded bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
-                      وزن: <strong className="font-arabic">{item.morphological_form}</strong>
+                    <span>
+                      Pattern:{' '}
+                      <strong className="font-arabic text-[#123B5D] dark:text-white">
+                        {item.morphological_form}
+                      </strong>
                     </span>
                   )}
                   {item.source_book && (
-                    <span className="px-2 py-0.5 rounded bg-[#0F4C5C]/8 text-[#0F4C5C] dark:bg-[#2DD4BF]/10 dark:text-[#2DD4BF]">
-                      {item.source_book} {item.page_number ? `(ص ${item.page_number})` : ''}
+                    <span className="text-[#1769AA] dark:text-[#38BDF8]">
+                      {item.source_book} {item.page_number ? `(p. ${item.page_number})` : ''}
                     </span>
                   )}
                 </div>
 
-                {/* Grammar & Example */}
                 {item.grammatical_explanation && (
-                  <p className="text-xs text-[#687377] dark:text-[#939CA3] line-clamp-2">
-                    <strong className="text-[#4A5558] dark:text-[#C2C8CC]">الإعراب: </strong>
+                  <p className="text-xs text-[#435568] dark:text-[#CBD5E1] line-clamp-2">
+                    <strong className="text-[#123B5D] dark:text-white">Grammar: </strong>
                     {item.grammatical_explanation}
                   </p>
                 )}
 
                 {item.example_sentence && (
-                  <div className="text-xs p-2 rounded bg-white dark:bg-[#1A1E21] border border-[#E5E3DC] dark:border-[#2C3338]">
-                    <p dir="rtl" className="font-arabic font-medium text-[#141B1D] dark:text-[#F3F4F6]">
+                  <div className="text-xs p-2.5 rounded bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
+                    <p dir="rtl" className="font-arabic font-medium text-[#123B5D] dark:text-white">
                       «{item.example_sentence}»
                     </p>
                   </div>
                 )}
 
-                {/* Personal Notes (Editable) */}
-                <div className="pt-1.5 border-t border-[#E5E3DC] dark:border-[#2C3338]">
+                <div className="pt-1.5 border-t border-[#D6E4F0] dark:border-[#233852]">
                   {editingId === item.id ? (
                     <div className="space-y-1.5">
                       <textarea
                         value={noteDraft}
                         onChange={(e) => setNoteDraft(e.target.value)}
-                        placeholder="أضف ملاحظاتك الشخصية أو أسئلتك..."
-                        className="w-full p-2 text-xs rounded border border-[#E5E3DC] dark:border-[#2C3338] bg-white dark:bg-[#1A1E21] focus:outline-none"
+                        placeholder="Add your personal study notes..."
+                        className="w-full p-2 text-xs rounded border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] focus:outline-none"
                         rows={2}
                       />
                       <div className="flex justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setEditingId(null)}
-                          className="px-2 py-1 text-[11px] rounded bg-gray-200 dark:bg-[#2C3338]"
+                          className="px-2 py-1 text-[11px] rounded border border-[#D6E4F0] dark:border-[#233852]"
                         >
-                          إلغاء
+                          Cancel
                         </button>
                         <button
                           type="button"
                           onClick={() => saveNote(item.id)}
-                          className="px-2.5 py-1 text-[11px] rounded bg-[#0F4C5C] text-white font-medium"
+                          className="px-2.5 py-1 text-[11px] rounded bg-[#16A34A] text-white font-medium"
                         >
-                          حفظ الملاحظة
+                          Save Note
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between text-xs text-[#687377] dark:text-[#939CA3]">
+                    <div className="flex items-center justify-between text-xs text-[#526377] dark:text-[#94A3B8]">
                       <p className="italic line-clamp-1">
-                        {item.personal_notes ? `ملاحظة: ${item.personal_notes}` : 'لا توجد ملاحظات شخصية'}
+                        {item.personal_notes ? `Note: ${item.personal_notes}` : 'No personal notes yet'}
                       </p>
                       <button
                         type="button"
                         onClick={() => startEditNote(item)}
-                        className="inline-flex items-center gap-1 text-[#0F4C5C] dark:text-[#2DD4BF] hover:underline shrink-0"
+                        className="inline-flex items-center gap-1 text-[#1769AA] dark:text-[#38BDF8] hover:underline shrink-0"
                       >
                         <Edit2 className="w-3 h-3" />
-                        <span>{item.personal_notes ? 'تعديل' : 'إضافة ملاحظة'}</span>
+                        <span>{item.personal_notes ? 'Edit' : 'Add Note'}</span>
                       </button>
                     </div>
                   )}

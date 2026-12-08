@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
@@ -60,13 +61,55 @@ export function getDatabase(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_terms_ar_norm ON terms(arabic_normalized);
     CREATE INDEX IF NOT EXISTS idx_terms_en ON terms(english_term);
     CREATE INDEX IF NOT EXISTS idx_terms_status ON terms(review_status);
+
+    CREATE TABLE IF NOT EXISTS admin_credentials (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      password_hash TEXT NOT NULL,
+      salt TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
-  // Auto-seed and sync starter and source terms
+  // Non-destructive seeding of starter and source terms
   seedStarterTerms(db);
 
   dbInstance = db;
   return dbInstance;
+}
+
+export function hasDbAdminCredentials(): boolean {
+  const db = getDatabase();
+  const row = db.prepare('SELECT id FROM admin_credentials WHERE id = 1').get();
+  return Boolean(row);
+}
+
+export function claimDbAdminPassword(password: string): boolean {
+  const db = getDatabase();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO admin_credentials (id, password_hash, salt)
+    VALUES (1, ?, ?)
+  `);
+  const result = stmt.run(derived, salt);
+  return Number(result.changes) > 0;
+}
+
+export function verifyDbAdminPassword(password: string): boolean {
+  const db = getDatabase();
+  const row = db
+    .prepare('SELECT password_hash, salt FROM admin_credentials WHERE id = 1')
+    .get() as { password_hash: string; salt: string } | undefined;
+  if (!row) return false;
+  try {
+    const derived = crypto.scryptSync(password, row.salt, 64);
+    const stored = Buffer.from(row.password_hash, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  } catch {
+    return false;
+  }
 }
 
 export function computeNormalizedArabic(term: Partial<TermEntry>): string {
@@ -85,7 +128,7 @@ export function computeNormalizedArabic(term: Partial<TermEntry>): string {
 
 function seedStarterTerms(db: DatabaseSync): void {
   const insertStmt = db.prepare(`
-    INSERT OR REPLACE INTO terms (
+    INSERT OR IGNORE INTO terms (
       id, slug, category, subcategory, english_term, english_meanings,
       arabic_term, arabic_normalized, transliteration,
       egyptian_arabic, egyptian_transliteration,
@@ -233,15 +276,21 @@ export function queryTerms(options: GetTermsOptions = {}) {
     const qNorm = normalizeArabic(options.query);
     conditions.push(`(
       LOWER(english_term) LIKE ? OR
+      LOWER(COALESCE(english_meanings, '')) LIKE ? OR
       LOWER(transliteration) LIKE ? OR
       arabic_normalized LIKE ? OR
-      LOWER(egyptian_transliteration) LIKE ? OR
+      LOWER(COALESCE(egyptian_arabic, '')) LIKE ? OR
+      LOWER(COALESCE(egyptian_transliteration, '')) LIKE ? OR
+      LOWER(COALESCE(plural, '')) LIKE ? OR
       LOWER(definition_en) LIKE ?
     )`);
     params.push(
       `%${qRaw}%`,
       `%${qRaw}%`,
+      `%${qRaw}%`,
       `%${qNorm}%`,
+      `%${qRaw}%`,
+      `%${qRaw}%`,
       `%${qRaw}%`,
       `%${qRaw}%`
     );
@@ -287,7 +336,7 @@ export function queryTerms(options: GetTermsOptions = {}) {
   const total = totalRow.total;
 
   const page = Math.max(1, options.page || 1);
-  const limit = Math.max(1, Math.min(100, options.limit || 12));
+  const limit = Math.max(1, Math.min(10000, options.limit || 12));
   const offset = (page - 1) * limit;
 
   let orderCol = 'created_at';
@@ -571,6 +620,7 @@ export function getDatabaseStats() {
     hasPluralCount: pluralRow.c,
     hasVerbFormCount: verbFormRow.c,
     categoryCounts,
+    categoryBreakdown: categoryCounts,
     subcategories: subcatRows,
   };
 }
