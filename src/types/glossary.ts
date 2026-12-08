@@ -58,6 +58,10 @@ export interface TermEntry {
   synonyms_en?: string[];
   synonyms_ar?: string[];
   idioms?: IdiomEntry[];
+  literal_translation?: string;
+  natural_standard_arabic?: string;
+  natural_egyptian_arabic?: string;
+  linguistic_context?: string;
   usage_notes: string;
   source_notes?: string;
   review_status: ReviewStatus;
@@ -65,6 +69,14 @@ export interface TermEntry {
   is_term_of_day?: boolean;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface TermRevision {
+  id: number;
+  term_id: string;
+  previous_snapshot: TermEntry;
+  reason: string;
+  created_at: string;
 }
 
 export interface CategoryMeta {
@@ -209,6 +221,7 @@ export interface ReaderChatMessage {
 export interface PronunciationFeedback {
   accuracyScore: number;
   assessmentLabel: 'Accurate' | 'Close' | 'Needs Practice';
+  pronunciationIssue?: string;
   feedbackEn: string;
   syllableBreakdown: string;
   articulationTips: string[];

@@ -4,11 +4,14 @@ import {
   CheckCircle,
   Database,
   Download,
+  Edit3,
   FileText,
+  History,
   Key,
   Lock,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -17,7 +20,14 @@ import {
 } from 'lucide-react';
 import { CATEGORY_LIST } from '../data/glossaryData.ts';
 import { UIStrings } from '../data/i18n.ts';
-import { CategoryName, ImportReport, ReviewStatus, TermEntry } from '../types/glossary.ts';
+import { fetchTermRevisions, rollbackTerm, updateAdminTerm } from '../services/api.ts';
+import {
+  CategoryName,
+  ImportReport,
+  ReviewStatus,
+  TermEntry,
+  TermRevision,
+} from '../types/glossary.ts';
 
 interface AdminStats {
   totalTerms: number;
@@ -71,6 +81,13 @@ export function AdminPage({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmBulkApprove, setConfirmBulkApprove] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+
+  // Edit & Revision History modal state
+  const [editingTerm, setEditingTerm] = useState<TermEntry | null>(null);
+  const [editDraft, setEditDraft] = useState<Partial<TermEntry> & { revision_reason?: string }>({});
+  const [revisions, setRevisions] = useState<TermRevision[]>([]);
+  const [loadingRevisions, setLoadingRevisions] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const isAuthenticated = Boolean(adminToken);
 
@@ -335,6 +352,95 @@ export function AdminPage({
       }
     } catch (err: any) {
       setActionBanner({ type: 'error', text: err.message || 'Network error updating status.' });
+    }
+  }
+
+  async function openEditTermModal(term: TermEntry) {
+    if (!adminToken) return;
+    setEditingTerm(term);
+    setEditDraft({
+      english_term: term.english_term,
+      arabic_term: term.arabic_term,
+      transliteration: term.transliteration,
+      egyptian_arabic: term.egyptian_arabic || '',
+      egyptian_transliteration: term.egyptian_transliteration || '',
+      literal_translation: term.literal_translation || '',
+      natural_standard_arabic: term.natural_standard_arabic || '',
+      natural_egyptian_arabic: term.natural_egyptian_arabic || '',
+      linguistic_context: term.linguistic_context || '',
+      usage_notes: term.usage_notes || '',
+      source_notes: term.source_notes || '',
+      review_status: term.review_status,
+      revision_reason: '',
+    });
+    setRevisions([]);
+    setLoadingRevisions(true);
+    try {
+      const data = await fetchTermRevisions(term.id, adminToken);
+      setRevisions(data.revisions || []);
+    } catch {
+      setRevisions([]);
+    } finally {
+      setLoadingRevisions(false);
+    }
+  }
+
+  async function handleSaveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken || !editingTerm || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const updated = await updateAdminTerm(editingTerm.id, editDraft, adminToken);
+      setManageTerms((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setEditingTerm(updated);
+      const revData = await fetchTermRevisions(updated.id, adminToken);
+      setRevisions(revData.revisions || []);
+      setActionBanner({
+        type: 'success',
+        text: `Saved updates for "${updated.english_term}" (previous state backed up in revisions).`,
+      });
+      void fetchStats();
+      if (onDataChanged) onDataChanged();
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err.message || 'Could not save changes.' });
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleRollbackRevision(revisionId: number) {
+    if (!adminToken || !editingTerm || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      const res = await rollbackTerm(editingTerm.id, revisionId, adminToken);
+      setManageTerms((prev) => prev.map((item) => (item.id === res.term.id ? res.term : item)));
+      setEditingTerm(res.term);
+      setEditDraft({
+        english_term: res.term.english_term,
+        arabic_term: res.term.arabic_term,
+        transliteration: res.term.transliteration,
+        egyptian_arabic: res.term.egyptian_arabic || '',
+        egyptian_transliteration: res.term.egyptian_transliteration || '',
+        literal_translation: res.term.literal_translation || '',
+        natural_standard_arabic: res.term.natural_standard_arabic || '',
+        natural_egyptian_arabic: res.term.natural_egyptian_arabic || '',
+        linguistic_context: res.term.linguistic_context || '',
+        usage_notes: res.term.usage_notes || '',
+        source_notes: res.term.source_notes || '',
+        review_status: res.term.review_status,
+        revision_reason: '',
+      });
+      setRevisions(res.revisions || []);
+      setActionBanner({
+        type: 'success',
+        text: `Rolled back "${res.term.english_term}" to revision #${revisionId}.`,
+      });
+      void fetchStats();
+      if (onDataChanged) onDataChanged();
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err.message || 'Rollback failed.' });
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -952,6 +1058,15 @@ export function AdminPage({
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
+                              <button
+                                type="button"
+                                onClick={() => void openEditTermModal(term)}
+                                className="h-7 px-2.5 rounded-md border border-[#D6E4F0] dark:border-[#233852] text-[#1769AA] dark:text-[#38BDF8] hover:border-[#1769AA] text-[11px] font-medium inline-flex items-center gap-1"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Edit / Revisions</span>
+                              </button>
+
                               {term.review_status !== 'approved' && (
                                 <button
                                   type="button"
@@ -1050,6 +1165,210 @@ export function AdminPage({
           </div>
         )}
       </main>
+
+      {/* Edit & Revision Rollback Modal */}
+      {editingTerm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingTerm(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] shadow-2xl p-6 space-y-5 my-auto">
+            <div className="flex items-start justify-between gap-3 border-b border-[#D6E4F0] dark:border-[#233852] pb-3">
+              <div>
+                <h2 className="text-base font-bold text-[#123B5D] dark:text-white">
+                  Edit Entry & Linguistic Audit: {editingTerm.english_term}
+                </h2>
+                <p className="text-xs text-[#526377] dark:text-[#94A3B8]">
+                  Every saved edit automatically stores a backup snapshot in revision history so you can safely roll back.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTerm(null)}
+                className="h-8 w-8 rounded-lg inline-flex items-center justify-center border border-[#D6E4F0] dark:border-[#233852]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEdit} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold block mb-1">English Term</label>
+                  <input
+                    type="text"
+                    required
+                    value={editDraft.english_term || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, english_term: e.target.value })}
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Standard Arabic (تَشْكِيل)</label>
+                  <input
+                    type="text"
+                    required
+                    dir="rtl"
+                    value={editDraft.arabic_term || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, arabic_term: e.target.value })}
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] font-arabic text-base"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Transliteration</label>
+                  <input
+                    type="text"
+                    value={editDraft.transliteration || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, transliteration: e.target.value })}
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Egyptian Arabic (العامية)</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={editDraft.egyptian_arabic || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, egyptian_arabic: e.target.value })}
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] font-arabic text-base"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Natural Standard Arabic Distinction</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={editDraft.natural_standard_arabic || ''}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, natural_standard_arabic: e.target.value })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] font-arabic text-base"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Natural Egyptian Distinction</label>
+                  <input
+                    type="text"
+                    dir="rtl"
+                    value={editDraft.natural_egyptian_arabic || ''}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, natural_egyptian_arabic: e.target.value })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] font-arabic text-base"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Literal Meaning (if distinct)</label>
+                  <input
+                    type="text"
+                    value={editDraft.literal_translation || ''}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, literal_translation: e.target.value })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Review Status</label>
+                  <select
+                    value={editDraft.review_status || 'needs_review'}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, review_status: e.target.value as ReviewStatus })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  >
+                    <option value="approved">Approved</option>
+                    <option value="needs_review">Needs Review</option>
+                    <option value="flagged">Flagged</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">Linguistic Context / Nuance Explanation</label>
+                <textarea
+                  rows={2}
+                  value={editDraft.linguistic_context || ''}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, linguistic_context: e.target.value })
+                  }
+                  className="w-full p-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">Revision Note (logged in history)</label>
+                <input
+                  type="text"
+                  value={editDraft.revision_reason || ''}
+                  onChange={(e) => setEditDraft({ ...editDraft, revision_reason: e.target.value })}
+                  placeholder="e.g. Verified MSA vs. Egyptian vocalization"
+                  className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTerm(null)}
+                  className="h-9 px-4 rounded-lg border border-[#D6E4F0] dark:border-[#233852] font-medium"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="h-9 px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white font-semibold"
+                >
+                  {savingEdit ? 'Saving...' : 'Save Revision'}
+                </button>
+              </div>
+            </form>
+
+            {/* Revision History & Rollback */}
+            <div className="pt-4 border-t border-[#D6E4F0] dark:border-[#233852] space-y-2.5 text-xs">
+              <h3 className="font-bold text-[#123B5D] dark:text-white flex items-center gap-1.5">
+                <History className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+                <span>Revision History & Safe Rollback</span>
+              </h3>
+
+              {loadingRevisions ? (
+                <p className="text-[#526377]">Loading revision history...</p>
+              ) : revisions.length === 0 ? (
+                <p className="text-[#526377]">No prior edits logged for this entry yet.</p>
+              ) : (
+                <div className="max-h-44 overflow-y-auto divide-y divide-[#D6E4F0] dark:divide-[#233852] rounded-xl border border-[#D6E4F0] dark:border-[#233852]">
+                  {revisions.map((rev) => (
+                    <div key={rev.id} className="p-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-semibold text-[#123B5D] dark:text-white truncate">
+                          {rev.reason}
+                        </p>
+                        <p className="text-[11px] text-[#526377] dark:text-[#94A3B8]">
+                          Snapshot: {rev.previous_snapshot.arabic_term} ({rev.previous_snapshot.english_term}) · {rev.created_at}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingEdit}
+                        onClick={() => void handleRollbackRevision(rev.id)}
+                        className="h-7 px-2.5 rounded-md border border-[#1769AA] text-[#1769AA] dark:text-[#38BDF8] hover:bg-[#EAF4FF] dark:hover:bg-[#1A2B40] font-semibold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Restore</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

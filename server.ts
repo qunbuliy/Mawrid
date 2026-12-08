@@ -16,11 +16,15 @@ import {
   findDuplicates,
   getDatabase,
   getDatabaseStats,
+  getRelatedTerms,
   getTermById,
+  getTermRevisions,
   hasDbAdminCredentials,
   importTerms,
   insertTerm,
   queryTerms,
+  rollbackTermRevision,
+  suggestTerms,
   updateTerm,
   verifyDbAdminPassword,
 } from './src/server/db.ts';
@@ -200,11 +204,18 @@ function checkRateLimit(ip: string): boolean {
 
 async function createServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(express.json({ limit: '15mb' }));
 
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ status: 'ok', version: '2.1.0' });
+    res.json({ status: 'ok', version: '2.2.0' });
   });
 
   // Admin status & auth endpoints
@@ -329,11 +340,28 @@ async function createServer() {
     }
   });
 
-  // Get single term by ID (public read)
+  // Instant ranked suggestions for central search dropdown (public read)
+  app.get('/api/terms/suggest', (req: Request, res: Response) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const limit = req.query.limit ? Math.min(20, Math.max(1, Number(req.query.limit) || 10)) : 10;
+      const result = suggestTerms(q, limit);
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Get single term by ID or slug (public read, with optional related vocabulary)
   app.get('/api/terms/:id', (req: Request, res: Response) => {
     const term = getTermById(req.params.id);
     if (!term) {
       res.status(404).json({ error: 'Term not found.' });
+      return;
+    }
+    if (req.query.includeRelated === 'true') {
+      const related = getRelatedTerms(term, 6);
+      res.json({ ...term, related });
       return;
     }
     res.json(term);
@@ -342,14 +370,20 @@ async function createServer() {
   // Create new term (admin protected)
   app.post('/api/terms', requireAdminAuth, (req: Request, res: Response) => {
     try {
-      const body = req.body;
-      if (!body.english_term || !body.arabic_term) {
+      const body = req.body || {};
+      const englishTerm = typeof body.english_term === 'string' ? body.english_term.trim() : '';
+      const arabicTerm = typeof body.arabic_term === 'string' ? body.arabic_term.trim() : '';
+      if (!englishTerm || !arabicTerm) {
         res.status(400).json({ error: 'English term and Arabic term are required.' });
+        return;
+      }
+      if (body.category && !(VALID_CATEGORIES as readonly string[]).includes(body.category)) {
+        res.status(400).json({ error: 'Invalid category provided.' });
         return;
       }
 
       // Check duplicates
-      const dups = findDuplicates(body.english_term, body.arabic_term);
+      const dups = findDuplicates(englishTerm, arabicTerm);
       if (dups.length > 0 && !body.allowDuplicate) {
         res.status(409).json({
           error: 'A term with this English term or Arabic form already exists.',
@@ -358,22 +392,64 @@ async function createServer() {
         return;
       }
 
-      const created = insertTerm(body);
+      const created = insertTerm({ ...body, english_term: englishTerm, arabic_term: arabicTerm });
       res.status(201).json(created);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
   });
 
-  // Update term (admin protected)
+  // Update term with revision snapshot (admin protected)
   app.put('/api/terms/:id', requireAdminAuth, (req: Request, res: Response) => {
     try {
-      const updated = updateTerm(req.params.id, req.body);
+      const body = req.body || {};
+      if (body.category && !(VALID_CATEGORIES as readonly string[]).includes(body.category)) {
+        res.status(400).json({ error: 'Invalid category provided.' });
+        return;
+      }
+      const reason = typeof body.revision_reason === 'string' && body.revision_reason.trim()
+        ? body.revision_reason.trim()
+        : 'Administrator edit';
+      const updated = updateTerm(req.params.id, body, reason);
       if (!updated) {
         res.status(404).json({ error: 'Term not found.' });
         return;
       }
       res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Get revision history for a term (admin protected)
+  app.get('/api/terms/:id/revisions', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const term = getTermById(req.params.id);
+      if (!term) {
+        res.status(404).json({ error: 'Term not found.' });
+        return;
+      }
+      const revisions = getTermRevisions(term.id);
+      res.json({ revisions });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Rollback term to a prior revision snapshot (admin protected)
+  app.post('/api/terms/:id/rollback', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const revisionId = Number(req.body?.revisionId);
+      if (!Number.isInteger(revisionId) || revisionId <= 0) {
+        res.status(400).json({ error: 'Valid revisionId is required.' });
+        return;
+      }
+      const restored = rollbackTermRevision(req.params.id, revisionId);
+      if (!restored) {
+        res.status(404).json({ error: 'Term or revision snapshot not found.' });
+        return;
+      }
+      res.json({ term: restored, revisions: getTermRevisions(restored.id) });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -397,7 +473,7 @@ async function createServer() {
         res.status(400).json({ error: 'Invalid status value.' });
         return;
       }
-      const updated = updateTerm(req.params.id, { review_status: status });
+      const updated = updateTerm(req.params.id, { review_status: status }, `Status changed to ${status}`);
       if (!updated) {
         res.status(404).json({ error: 'Term not found.' });
         return;
@@ -841,14 +917,35 @@ Guidelines:
   });
 
   app.post('/api/reader/ocr', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many extraction requests. Please wait a minute and try again.',
+      });
+      return;
+    }
     void handleOcrExtraction(req, res);
   });
 
   app.post('/api/reader/explain', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many explanation requests. Please wait a minute and try again.',
+      });
+      return;
+    }
     void handleDeepExplanation(req, res);
   });
 
   app.post('/api/reader/chat', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many reading tutor messages. Please wait a minute and try again.',
+      });
+      return;
+    }
     void handleReaderChat(req, res);
   });
 

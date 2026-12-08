@@ -354,18 +354,36 @@ export function ArabicReadingTutorView({
     setUploading(true);
     setUploadError(null);
 
-    const fileName = file.name;
+    const fileName = file.name.toLowerCase();
     const isTxt = fileName.endsWith('.txt') || fileName.endsWith('.md');
     const isDocx = fileName.endsWith('.docx');
     const isPdf = fileName.endsWith('.pdf');
     const isImg = file.type.startsWith('image/');
+
+    if (!isTxt && !isDocx && !isPdf && !isImg) {
+      setUploading(false);
+      setUploadError(
+        'Unsupported file format. Please upload a PDF book, Word (.docx), plain text (.txt/.md), or image file.'
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    if (file.size > 12 * 1024 * 1024) {
+      setUploading(false);
+      setUploadError(
+        'File exceeds the 12 MB upload limit. Please upload a smaller document or individual pages.'
+      );
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
 
     try {
       if (isTxt) {
         const text = await file.text();
         const newDoc: ReadingDocument = {
           id: `upload-${Date.now()}`,
-          title: fileName.replace(/\.[^/.]+$/, ''),
+          title: file.name.replace(/\.[^/.]+$/, ''),
           author: 'Uploaded Text Document',
           content: text,
           fileType: 'txt',
@@ -387,7 +405,7 @@ export function ArabicReadingTutorView({
 
         const newDoc: ReadingDocument = {
           id: `upload-${Date.now()}`,
-          title: fileName.replace(/\.[^/.]+$/, ''),
+          title: file.name.replace(/\.[^/.]+$/, ''),
           author: 'Uploaded Word Document (DOCX)',
           content: text,
           fileType: 'docx',
@@ -411,7 +429,7 @@ export function ArabicReadingTutorView({
           body: JSON.stringify({
             base64,
             mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-            fileName,
+            fileName: file.name,
           }),
         });
 
@@ -419,7 +437,7 @@ export function ArabicReadingTutorView({
           const data = await res.json();
           const newDoc: ReadingDocument = {
             id: `upload-${Date.now()}`,
-            title: data.title || fileName,
+            title: data.title || file.name,
             author: data.author || 'Uploaded Document',
             era: data.era,
             genre: data.genre,
@@ -1017,26 +1035,58 @@ export function ArabicReadingTutorView({
                       {pronFeedback.accuracyScore}% Match
                     </span>
                   </div>
+
+                  {pronFeedback.pronunciationIssue && (
+                    <div className="p-2 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 text-[11px]">
+                      <span className="font-semibold text-amber-900 dark:text-amber-300">
+                        Pronunciation Focus:{' '}
+                      </span>
+                      <span className="text-[#263445] dark:text-[#CBD5E1]">
+                        {pronFeedback.pronunciationIssue}
+                      </span>
+                    </div>
+                  )}
+
                   <p className="text-[#263445] dark:text-[#CBD5E1] leading-relaxed">
                     {pronFeedback.feedbackEn}
                   </p>
-                  {pronFeedback.syllableBreakdown && (
-                    <div className="p-2.5 rounded-lg bg-[#EAF4FF]/60 dark:bg-[#1A2B40] border border-[#D6E4F0] dark:border-[#233852] space-y-1">
-                      <span className="text-[11px] font-semibold text-[#526377] dark:text-[#94A3B8] block">
-                        Syllable Breakdown & Target
-                      </span>
-                      <p className="font-mono font-semibold text-[#123B5D] dark:text-white">
-                        {pronFeedback.syllableBreakdown}
-                      </p>
+
+                  {(pronFeedback.syllableBreakdown ||
+                    pronFeedback.correctedArabic ||
+                    pronFeedback.correctedTransliteration) && (
+                    <div className="p-2.5 rounded-lg bg-[#EAF4FF]/60 dark:bg-[#1A2B40] border border-[#D6E4F0] dark:border-[#233852] space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#526377] dark:text-[#94A3B8]">
+                          Correct Arabic & Audio
+                        </span>
+                        {pronFeedback.correctedArabic && (
+                          <button
+                            type="button"
+                            onClick={() => speakArabic(pronFeedback.correctedArabic)}
+                            className="h-7 px-2.5 rounded-lg bg-[#1769AA] hover:bg-[#123B5D] text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Volume2 className="w-3 h-3" />
+                            <span>Hear Correct Pronunciation</span>
+                          </button>
+                        )}
+                      </div>
+                      {pronFeedback.syllableBreakdown && (
+                        <p className="font-mono font-semibold text-[#123B5D] dark:text-white" dir="ltr">
+                          {pronFeedback.syllableBreakdown}
+                        </p>
+                      )}
                       {(pronFeedback.correctedArabic || pronFeedback.correctedTransliteration) && (
-                        <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1 border-t border-[#D6E4F0]/80 dark:border-[#233852]">
                           {pronFeedback.correctedArabic && (
-                            <span className="font-arabic text-base font-bold text-[#1769AA] dark:text-[#38BDF8]" dir="rtl">
+                            <span
+                              className="font-arabic text-base font-bold text-[#1769AA] dark:text-[#38BDF8]"
+                              dir="rtl"
+                            >
                               {pronFeedback.correctedArabic}
                             </span>
                           )}
                           {pronFeedback.correctedTransliteration && (
-                            <span className="font-mono text-[#435568] dark:text-[#CBD5E1]">
+                            <span className="font-mono text-[#435568] dark:text-[#CBD5E1]" dir="ltr">
                               {pronFeedback.correctedTransliteration}
                             </span>
                           )}
@@ -1044,6 +1094,7 @@ export function ArabicReadingTutorView({
                       )}
                     </div>
                   )}
+
                   {pronFeedback.articulationTips?.length > 0 && (
                     <ul className="list-disc list-inside space-y-1 text-[#435568] dark:text-[#94A3B8]">
                       {pronFeedback.articulationTips.map((tip, i) => (

@@ -14,10 +14,12 @@ import {
   Volume2,
 } from 'lucide-react';
 import { UIStrings } from '../data/i18n.ts';
+import { evaluatePronunciation, fetchTermByIdOrSlug } from '../services/api.ts';
 import { PronunciationFeedback, TermEntry, VerbFormConjugation } from '../types/glossary.ts';
 
 interface TermDetailPageProps {
-  term: TermEntry;
+  termId: string;
+  initialTerm: TermEntry | null;
   allTerms: TermEntry[];
   t: UIStrings;
   isSaved: boolean;
@@ -31,7 +33,8 @@ interface TermDetailPageProps {
 }
 
 export function TermDetailPage({
-  term,
+  termId,
+  initialTerm,
   allTerms,
   t,
   isSaved,
@@ -43,12 +46,54 @@ export function TermDetailPage({
   onToggleSave,
   onSpeak,
 }: TermDetailPageProps) {
+  const [fetchedTerm, setFetchedTerm] = useState<TermEntry | null>(initialTerm);
+  const [serverRelated, setServerRelated] = useState<TermEntry[]>([]);
+  const [loadingTerm, setLoadingTerm] = useState<boolean>(!initialTerm);
+  const [notFound, setNotFound] = useState(false);
+
   const [attemptInput, setAttemptInput] = useState('');
   const [listeningMic, setListeningMic] = useState(false);
   const [checkingPronunciation, setCheckingPronunciation] = useState(false);
   const [feedback, setFeedback] = useState<PronunciationFeedback | null>(null);
   const [pronunciationError, setPronunciationError] = useState<string | null>(null);
   const recognitionRef = useRef<any>(null);
+
+  // Resolve term on direct page load/refresh (/term/:id) cleanly
+  useEffect(() => {
+    let cancelled = false;
+    setNotFound(false);
+
+    if (initialTerm && (initialTerm.id === termId || initialTerm.slug === termId)) {
+      setFetchedTerm(initialTerm);
+      setLoadingTerm(false);
+    } else {
+      setLoadingTerm(true);
+    }
+
+    fetchTermByIdOrSlug(termId, true)
+      .then((res) => {
+        if (cancelled) return;
+        const { related, ...entry } = res;
+        setFetchedTerm(entry);
+        setServerRelated(Array.isArray(related) ? related : []);
+        setNotFound(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        if (!initialTerm) {
+          setNotFound(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTerm(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [termId, initialTerm]);
+
+  const term = fetchedTerm || initialTerm;
 
   useEffect(() => {
     setAttemptInput('');
@@ -63,22 +108,14 @@ export function TermDetailPage({
       }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [term.id]);
-
-  const termSpeakKey = `detail-term-${term.id}`;
-  const exSpeakKey = `detail-ex-${term.id}`;
-  const egSpeakKey = `detail-eg-${term.id}`;
-  const pluralSpeakKey = `detail-pl-${term.id}`;
-
-  const isTermSpeaking = speakingId === termSpeakKey;
-  const isExSpeaking = speakingId === exSpeakKey;
-  const isEgSpeaking = speakingId === egSpeakKey;
-  const isPluralSpeaking = speakingId === pluralSpeakKey;
+  }, [termId]);
 
   const verbObj: VerbFormConjugation | null =
-    typeof term.verb_form === 'object' && term.verb_form !== null ? term.verb_form : null;
+    term && typeof term.verb_form === 'object' && term.verb_form !== null ? term.verb_form : null;
 
   const relatedTerms = useMemo(() => {
+    if (!term) return [];
+    if (serverRelated.length > 0) return serverRelated;
     const sameSubcat = allTerms.filter(
       (item) =>
         item.id !== term.id &&
@@ -92,16 +129,19 @@ export function TermDetailPage({
         item.subcategory !== term.subcategory
     );
     return [...sameSubcat, ...sameCat].slice(0, 6);
-  }, [allTerms, term.id, term.category, term.subcategory]);
+  }, [allTerms, serverRelated, term]);
 
   const whatsappUrl = useMemo(() => {
+    if (!term) return '#';
     const lines = [
       `*Mawrid Arabic Terminology: ${term.english_term}*`,
       `Standard Arabic: *${term.arabic_term}* (${term.transliteration})`,
       `Discipline: ${term.category} · ${term.subcategory || 'General'} (${term.part_of_speech})`,
     ];
     if (term.egyptian_arabic) {
-      lines.push(`Egyptian Arabic: ${term.egyptian_arabic} (${term.egyptian_transliteration || ''})`);
+      lines.push(
+        `Egyptian Arabic: ${term.egyptian_arabic} (${term.egyptian_transliteration || ''})`
+      );
     }
     if (term.plural) {
       lines.push(`Plural: ${term.plural} (${term.plural_transliteration || ''})`);
@@ -116,6 +156,50 @@ export function TermDetailPage({
     return `https://api.whatsapp.com/send?text=${encodeURIComponent(lines.join('\n'))}`;
   }, [term, verbObj]);
 
+  if (loadingTerm && !term) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 flex flex-col items-center justify-center gap-3 text-sm text-[#526377] dark:text-[#94A3B8]">
+        <Loader2 className="w-7 h-7 animate-spin text-[#1769AA] dark:text-[#38BDF8]" />
+        <span>Loading vocabulary details...</span>
+      </div>
+    );
+  }
+
+  if (notFound || !term) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-14 space-y-5 text-center">
+        <div className="rounded-2xl p-8 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] space-y-4">
+          <h1 className="text-xl font-bold text-[#123B5D] dark:text-white">
+            Vocabulary entry not found
+          </h1>
+          <p className="text-sm text-[#435568] dark:text-[#CBD5E1]">
+            This term may have been moved or removed. Return to search to explore all curated Arabic vocabulary.
+          </p>
+          <button
+            type="button"
+            onClick={onBack}
+            className="h-10 px-5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold inline-flex items-center gap-2"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Search</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const termSpeakKey = `detail-term-${term.id}`;
+  const exSpeakKey = `detail-ex-${term.id}`;
+  const egSpeakKey = `detail-eg-${term.id}`;
+  const pluralSpeakKey = `detail-pl-${term.id}`;
+  const feedbackSpeakKey = `detail-fb-${term.id}`;
+
+  const isTermSpeaking = speakingId === termSpeakKey;
+  const isExSpeaking = speakingId === exSpeakKey;
+  const isEgSpeaking = speakingId === egSpeakKey;
+  const isPluralSpeaking = speakingId === pluralSpeakKey;
+  const isFeedbackSpeaking = speakingId === feedbackSpeakKey;
+
   const supportsSpeechRecognition =
     typeof window !== 'undefined' &&
     Boolean((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
@@ -126,7 +210,7 @@ export function TermDetailPage({
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
       setPronunciationError(
-        'Voice capture is not available in this browser. Type your attempt in Arabic or transliteration below for AI coaching.'
+        'Voice capture is not available in this browser. Type your attempt in Arabic or transliteration below for English coaching.'
       );
       return;
     }
@@ -162,27 +246,20 @@ export function TermDetailPage({
   }
 
   async function submitPronunciationCheck(inputText = attemptInput) {
+    if (!term) return;
     const cleaned = inputText.trim();
     if (!cleaned || checkingPronunciation) return;
 
     setCheckingPronunciation(true);
     setPronunciationError(null);
     try {
-      const res = await fetch('/api/reader/pronunciation-feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetArabic: term.arabic_term,
-          targetTransliteration: term.transliteration,
-          spokenInput: cleaned,
-          egyptianArabic: term.egyptian_arabic,
-        }),
+      const data = await evaluatePronunciation({
+        targetArabic: term.arabic_term,
+        targetTransliteration: term.transliteration,
+        spokenInput: cleaned,
+        egyptianArabic: term.egyptian_arabic,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not evaluate pronunciation.');
-      }
-      setFeedback(data as PronunciationFeedback);
+      setFeedback(data);
     } catch (err: any) {
       setPronunciationError(
         err.message || 'Unable to generate English pronunciation feedback right now.'
@@ -197,6 +274,13 @@ export function TermDetailPage({
     void submitPronunciationCheck(attemptInput);
   }
 
+  const hasLinguisticDistinctions = Boolean(
+    term.literal_translation ||
+      term.natural_standard_arabic ||
+      term.natural_egyptian_arabic ||
+      term.linguistic_context
+  );
+
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6">
       {/* Top Back Navigation */}
@@ -207,7 +291,7 @@ export function TermDetailPage({
           className="h-10 px-4 rounded-xl border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] hover:border-[#1769AA] dark:hover:border-[#38BDF8] text-sm font-semibold text-[#123B5D] dark:text-[#60A5FA] inline-flex items-center gap-2 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>{hasActiveSearch ? 'Back to Search Results' : 'Back to Glossaries'}</span>
+          <span>{hasActiveSearch ? 'Back to Search' : 'Back to Glossary'}</span>
         </button>
 
         <div className="text-xs font-medium text-[#526377] dark:text-[#94A3B8]">
@@ -248,7 +332,7 @@ export function TermDetailPage({
               {term.english_term}
             </h1>
             {term.transliteration && (
-              <span className="text-base italic text-[#526377] dark:text-[#94A3B8]">
+              <span className="text-base italic text-[#526377] dark:text-[#94A3B8]" dir="ltr">
                 {term.transliteration}
               </span>
             )}
@@ -275,14 +359,16 @@ export function TermDetailPage({
             <span>{isTermSpeaking ? t.stopAudio : t.listenTerm}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onSpeak(term.example_ar, exSpeakKey)}
-            className="h-10 px-4 inline-flex items-center gap-2 rounded-xl text-sm font-medium border border-[#D6E4F0] dark:border-[#233852] bg-[#EAF4FF]/60 dark:bg-[#1A2B40] text-[#123B5D] dark:text-[#CBD5E1] hover:border-[#1769AA] transition-colors whitespace-nowrap shrink-0"
-          >
-            {isExSpeaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            <span>{isExSpeaking ? t.stopAudio : t.listenExample}</span>
-          </button>
+          {term.example_ar && (
+            <button
+              type="button"
+              onClick={() => onSpeak(term.example_ar, exSpeakKey)}
+              className="h-10 px-4 inline-flex items-center gap-2 rounded-xl text-sm font-medium border border-[#D6E4F0] dark:border-[#233852] bg-[#EAF4FF]/60 dark:bg-[#1A2B40] text-[#123B5D] dark:text-[#CBD5E1] hover:border-[#1769AA] transition-colors whitespace-nowrap shrink-0"
+            >
+              {isExSpeaking ? <Square className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              <span>{isExSpeaking ? t.stopAudio : t.listenExample}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -332,7 +418,11 @@ export function TermDetailPage({
                     onClick={() => onSpeak(term.egyptian_arabic!, egSpeakKey)}
                     className="text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1"
                   >
-                    {isEgSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    {isEgSpeaking ? (
+                      <Square className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
                     <span>{isEgSpeaking ? t.stopAudio : 'Listen'}</span>
                   </button>
                 </div>
@@ -340,7 +430,7 @@ export function TermDetailPage({
                   {term.egyptian_arabic}
                 </p>
                 {term.egyptian_transliteration && (
-                  <p className="text-xs italic text-[#526377] dark:text-[#94A3B8]">
+                  <p className="text-xs italic text-[#526377] dark:text-[#94A3B8]" dir="ltr">
                     {term.egyptian_transliteration}
                   </p>
                 )}
@@ -358,7 +448,11 @@ export function TermDetailPage({
                     onClick={() => onSpeak(term.plural!, pluralSpeakKey)}
                     className="text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1"
                   >
-                    {isPluralSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    {isPluralSpeaking ? (
+                      <Square className="w-3.5 h-3.5" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
                     <span>{isPluralSpeaking ? t.stopAudio : 'Listen'}</span>
                   </button>
                 </div>
@@ -366,11 +460,57 @@ export function TermDetailPage({
                   {term.plural}
                 </p>
                 {term.plural_transliteration && (
-                  <p className="text-xs italic text-[#526377] dark:text-[#94A3B8]">
+                  <p className="text-xs italic text-[#526377] dark:text-[#94A3B8]" dir="ltr">
                     {term.plural_transliteration}
                   </p>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Linguistic Distinctions: Literal vs Natural MSA vs Natural Egyptian */}
+        {hasLinguisticDistinctions && (
+          <div className="rounded-xl p-4 bg-[#EAF4FF]/45 dark:bg-[#1A2B40]/60 border border-[#D6E4F0] dark:border-[#233852] space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#1769AA] dark:text-[#38BDF8]">
+              Arabic Nuance & Dialect Distinction
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {term.literal_translation && (
+                <div className="p-3 rounded-lg bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
+                  <span className="font-semibold text-[#526377] dark:text-[#94A3B8] block mb-0.5">
+                    Literal Meaning
+                  </span>
+                  <p className="text-sm text-[#123B5D] dark:text-white">
+                    {term.literal_translation}
+                  </p>
+                </div>
+              )}
+              {term.natural_standard_arabic && (
+                <div className="p-3 rounded-lg bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
+                  <span className="font-semibold text-[#526377] dark:text-[#94A3B8] block mb-0.5">
+                    Natural Standard Arabic
+                  </span>
+                  <p className="font-arabic text-base font-bold text-[#1769AA] dark:text-[#38BDF8]" dir="rtl">
+                    {term.natural_standard_arabic}
+                  </p>
+                </div>
+              )}
+              {term.natural_egyptian_arabic && (
+                <div className="p-3 rounded-lg bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
+                  <span className="font-semibold text-[#526377] dark:text-[#94A3B8] block mb-0.5">
+                    Natural Egyptian Arabic
+                  </span>
+                  <p className="font-arabic text-base font-bold text-[#123B5D] dark:text-white" dir="rtl">
+                    {term.natural_egyptian_arabic}
+                  </p>
+                </div>
+              )}
+            </div>
+            {term.linguistic_context && (
+              <p className="text-xs sm:text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
+                {term.linguistic_context}
+              </p>
             )}
           </div>
         )}
@@ -384,25 +524,33 @@ export function TermDetailPage({
             {verbObj ? (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div className="rounded-lg p-3 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
-                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">{t.verbPast}</span>
+                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">
+                    {t.verbPast}
+                  </span>
                   <p className="font-arabic text-xl font-bold text-[#1769AA] dark:text-[#38BDF8] mt-1" dir="rtl">
                     {verbObj.past || '-'}
                   </p>
                 </div>
                 <div className="rounded-lg p-3 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
-                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">{t.verbPresent}</span>
+                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">
+                    {t.verbPresent}
+                  </span>
                   <p className="font-arabic text-xl font-bold text-[#1769AA] dark:text-[#38BDF8] mt-1" dir="rtl">
                     {verbObj.present || '-'}
                   </p>
                 </div>
                 <div className="rounded-lg p-3 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
-                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">{t.verbMasdar}</span>
+                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">
+                    {t.verbMasdar}
+                  </span>
                   <p className="font-arabic text-xl font-bold text-[#1769AA] dark:text-[#38BDF8] mt-1" dir="rtl">
                     {verbObj.masdar || '-'}
                   </p>
                 </div>
                 <div className="rounded-lg p-3 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
-                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">{t.verbFormNumber}</span>
+                  <span className="text-[11px] text-[#526377] dark:text-[#94A3B8] block">
+                    {t.verbFormNumber}
+                  </span>
                   <p className="text-xs font-semibold text-[#123B5D] dark:text-white mt-2">
                     {verbObj.form_number || '-'}
                   </p>
@@ -456,7 +604,7 @@ export function TermDetailPage({
                 <span>Pronunciation Practice & English Coaching</span>
               </h2>
               <p className="text-xs text-[#526377] dark:text-[#94A3B8] mt-0.5">
-                Speak into your microphone or type how you read this word to get instant English pronunciation tips.
+                Speak into your microphone or type how you read this word to get instant English pronunciation corrections and listen to the accurate form.
               </p>
             </div>
             {supportsSpeechRecognition && (
@@ -517,29 +665,65 @@ export function TermDetailPage({
                 </div>
               </div>
 
+              {feedback.pronunciationIssue && (
+                <div className="p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 text-xs">
+                  <span className="font-semibold text-amber-900 dark:text-amber-300">
+                    Pronunciation Focus:{' '}
+                  </span>
+                  <span className="text-[#263445] dark:text-[#CBD5E1]">
+                    {feedback.pronunciationIssue}
+                  </span>
+                </div>
+              )}
+
               <p className="text-sm text-[#263445] dark:text-[#CBD5E1] leading-relaxed">
                 {feedback.feedbackEn}
               </p>
 
-              {(feedback.syllableBreakdown || feedback.correctedArabic || feedback.correctedTransliteration) && (
-                <div className="p-3 rounded-lg bg-[#EAF4FF]/60 dark:bg-[#1A2B40] border border-[#D6E4F0] dark:border-[#233852] space-y-1.5 text-xs">
-                  <span className="font-semibold text-[#526377] dark:text-[#94A3B8] block">
-                    Syllable & Reference Guide
-                  </span>
+              {(feedback.syllableBreakdown ||
+                feedback.correctedArabic ||
+                feedback.correctedTransliteration) && (
+                <div className="p-3 rounded-lg bg-[#EAF4FF]/60 dark:bg-[#1A2B40] border border-[#D6E4F0] dark:border-[#233852] space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-[#526377] dark:text-[#94A3B8]">
+                      Correct Arabic & Audio Demonstration
+                    </span>
+                    {feedback.correctedArabic && (
+                      <button
+                        type="button"
+                        onClick={() => onSpeak(feedback.correctedArabic, feedbackSpeakKey)}
+                        className="h-8 px-3 rounded-lg bg-[#1769AA] hover:bg-[#123B5D] text-white font-semibold inline-flex items-center gap-1.5 transition-colors"
+                      >
+                        {isFeedbackSpeaking ? (
+                          <Square className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isFeedbackSpeaking ? t.stopAudio : 'Hear Correct Pronunciation'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
                   {feedback.syllableBreakdown && (
-                    <p className="font-mono font-semibold text-[#123B5D] dark:text-white">
-                      {feedback.syllableBreakdown}
+                    <p className="font-mono font-semibold text-[#123B5D] dark:text-white" dir="ltr">
+                      Syllables: {feedback.syllableBreakdown}
                     </p>
                   )}
+
                   {(feedback.correctedArabic || feedback.correctedTransliteration) && (
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1 border-t border-[#D6E4F0]/80 dark:border-[#233852]">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1.5 border-t border-[#D6E4F0]/80 dark:border-[#233852]">
                       {feedback.correctedArabic && (
-                        <span className="font-arabic text-base font-bold text-[#1769AA] dark:text-[#38BDF8]" dir="rtl">
+                        <span
+                          className="font-arabic text-lg font-bold text-[#1769AA] dark:text-[#38BDF8]"
+                          dir="rtl"
+                        >
                           {feedback.correctedArabic}
                         </span>
                       )}
                       {feedback.correctedTransliteration && (
-                        <span className="font-mono text-[#435568] dark:text-[#CBD5E1]">
+                        <span className="font-mono text-[#435568] dark:text-[#CBD5E1]" dir="ltr">
                           {feedback.correctedTransliteration}
                         </span>
                       )}
@@ -573,7 +757,11 @@ export function TermDetailPage({
             </h2>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               {term.synonyms_ar?.map((syn) => (
-                <span key={syn} dir="rtl" className="font-arabic text-base text-[#1769AA] dark:text-[#38BDF8]">
+                <span
+                  key={syn}
+                  dir="rtl"
+                  className="font-arabic text-base text-[#1769AA] dark:text-[#38BDF8]"
+                >
                   {syn}
                 </span>
               ))}
@@ -597,12 +785,15 @@ export function TermDetailPage({
                   key={idiom.en}
                   className="rounded-lg p-3 bg-[#F7FAFE] dark:bg-[#0D1622] border border-[#D6E4F0] dark:border-[#233852]"
                 >
-                  <div className="font-arabic text-lg font-medium text-[#1769AA] dark:text-[#38BDF8]" dir="rtl">
+                  <div
+                    className="font-arabic text-lg font-medium text-[#1769AA] dark:text-[#38BDF8]"
+                    dir="rtl"
+                  >
                     {idiom.ar}
                   </div>
                   <div className="text-sm mt-1">{idiom.en}</div>
                   {idiom.transliteration && (
-                    <div className="text-xs italic text-[#526377] dark:text-[#94A3B8] mt-0.5">
+                    <div className="text-xs italic text-[#526377] dark:text-[#94A3B8] mt-0.5" dir="ltr">
                       {idiom.transliteration}
                     </div>
                   )}
@@ -651,7 +842,10 @@ export function TermDetailPage({
                   <span className="text-[11px] text-[#526377] dark:text-[#94A3B8]">
                     {rel.subcategory || rel.category}
                   </span>
-                  <p className="font-arabic text-xl font-bold text-[#1769AA] dark:text-[#38BDF8]" dir="rtl">
+                  <p
+                    className="font-arabic text-xl font-bold text-[#1769AA] dark:text-[#38BDF8]"
+                    dir="rtl"
+                  >
                     {rel.arabic_term}
                   </p>
                   <p className="text-sm font-semibold text-[#123B5D] dark:text-white">

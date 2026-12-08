@@ -498,23 +498,27 @@ ${egyptianArabic ? `Egyptian Arabic equivalent (if relevant): "${egyptianArabic}
 
 Evaluate the learner's attempt and provide practical, encouraging English pronunciation coaching.`;
 
+    const systemInstruction = `You are an expert Arabic phonetics and pronunciation coach for English speakers.
+Rules:
+1. Compare the learner's attempt (which may come from Arabic speech-to-text or typed Latin transliteration) against the target vocalized Arabic.
+2. Provide ALL coaching, explanations, issues, and articulation tips in clear, supportive English for English-speaking learners.
+3. Explicitly set "pronunciationIssue" to concisely state what sound, vowel length, shadda (doubling), or letter emphasis the learner got wrong or needs to refine (or state "None — accurate articulation" if accurate).
+4. Highlight emphatic consonants (ص ض ط ظ), guttural letters (ع ح غ خ ق), vowel length, shadda (gemination), and stress placement in plain English terms an English speaker can immediately apply.
+5. Set assessmentLabel strictly to one of: "Accurate", "Close", or "Needs Practice".
+6. Set accuracyScore as an integer 0-100.`;
+
     const response = await generateContentWithResilience(ai, {
       thinkingLevel: ThinkingLevel.LOW,
       contents: prompt,
       config: {
-        systemInstruction: `You are an expert Arabic phonetics and pronunciation coach for English speakers.
-Rules:
-1. Compare the learner's attempt (which may come from Arabic speech-to-text or typed Latin transliteration) against the target vocalized Arabic.
-2. Provide ALL coaching, explanations, and articulation tips in clear, supportive English.
-3. Highlight emphatic consonants (ص ض ط ظ), guttural letters (ع ح غ خ ق), vowel length, shadda (gemination), and stress placement in plain English terms an English speaker can immediately apply.
-4. Set assessmentLabel strictly to one of: "Accurate", "Close", or "Needs Practice".
-5. Set accuracyScore as an integer 0-100.`,
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
           properties: {
             accuracyScore: { type: Type.INTEGER },
             assessmentLabel: { type: Type.STRING },
+            pronunciationIssue: { type: Type.STRING },
             feedbackEn: { type: Type.STRING },
             syllableBreakdown: { type: Type.STRING },
             articulationTips: {
@@ -527,6 +531,7 @@ Rules:
           required: [
             'accuracyScore',
             'assessmentLabel',
+            'pronunciationIssue',
             'feedbackEn',
             'syllableBreakdown',
             'articulationTips',
@@ -549,13 +554,20 @@ Rules:
     res.json({
       accuracyScore: Math.max(0, Math.min(100, Number(parsed.accuracyScore) || 75)),
       assessmentLabel: normalizedLabel,
-      feedbackEn: String(parsed.feedbackEn || 'Good effort! Focus on vowel length and clear consonant articulation.'),
+      pronunciationIssue: String(
+        parsed.pronunciationIssue || 'Check short vs. long vowel timing and consonant clarity.'
+      ),
+      feedbackEn: String(
+        parsed.feedbackEn || 'Good effort! Focus on vowel length and clear consonant articulation.'
+      ),
       syllableBreakdown: String(parsed.syllableBreakdown || targetTransliteration || targetArabic),
       articulationTips: Array.isArray(parsed.articulationTips)
         ? parsed.articulationTips.map(String).filter(Boolean)
         : [],
       correctedArabic: String(parsed.correctedArabic || targetArabic),
-      correctedTransliteration: String(parsed.correctedTransliteration || targetTransliteration || ''),
+      correctedTransliteration: String(
+        parsed.correctedTransliteration || targetTransliteration || ''
+      ),
     });
   } catch (error: any) {
     console.error('Error in handlePronunciationFeedback:', error);

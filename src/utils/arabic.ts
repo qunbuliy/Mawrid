@@ -12,6 +12,18 @@ export function normalizeArabic(text: string): string {
     .toLowerCase();
 }
 
+export function normalizeTransliteration(text: string): string {
+  if (!text) return '';
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[ʿʾ`'’‘]/g, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export function slugifyTerm(category: string, englishTerm: string): string {
   const base = `${category}-${englishTerm}`
     .toLowerCase()
