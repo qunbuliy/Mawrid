@@ -11,9 +11,13 @@ import {
 } from './src/server/geminiClient.ts';
 import {
   claimDbAdminPassword,
+  createCategory,
+  deleteCategory,
   deleteTerm,
   exportDatabase,
   findDuplicates,
+  getCategories,
+  getCategoryBySlug,
   getDatabase,
   getDatabaseStats,
   getRelatedTerms,
@@ -22,13 +26,22 @@ import {
   hasDbAdminCredentials,
   importTerms,
   insertTerm,
+  isValidCategoryOrDiscipline,
   queryTerms,
   rollbackTermRevision,
+  searchTerminologyTiered,
   suggestTerms,
+  updateCategory,
   updateTerm,
   verifyDbAdminPassword,
 } from './src/server/db.ts';
-import { CategoryName, ReviewStatus, TermEntry } from './src/types/glossary.ts';
+import {
+  CategoryName,
+  ReviewStatus,
+  SearchLanguageScope,
+  TermEntry,
+  TermScope,
+} from './src/types/glossary.ts';
 import {
   SAMPLE_READING_DOCUMENTS,
   handleDeepExplanation,
@@ -170,16 +183,13 @@ function requireAdminAuth(req: Request, res: Response, next: NextFunction): void
   next();
 }
 
-const VALID_CATEGORIES: CategoryName[] = [
-  'City and Transportation',
-  'Basic Verbs',
-  'Clothing',
-  'Crime and Punishment',
-  'Religion',
-  'Sports and Hobbies',
-  'Technology',
-  'War',
-  'Work and Money',
+const VALID_SEARCH_LANGUAGES: readonly SearchLanguageScope[] = [
+  'all',
+  'en',
+  'ar',
+  'fr',
+  'es',
+  'egyptian',
 ];
 
 // Initialize database on startup
@@ -301,13 +311,101 @@ async function createServer() {
     }
   });
 
+  // Categories & Academic Disciplines (public read + admin management)
+  app.get('/api/categories', (req: Request, res: Response) => {
+    try {
+      const includeCounts = req.query.includeCounts !== 'false';
+      const categories = getCategories(includeCounts);
+      res.json({ categories });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/categories/:slug', (req: Request, res: Response) => {
+    try {
+      const category = getCategoryBySlug(req.params.slug);
+      if (!category) {
+        res.status(404).json({ error: 'Category or discipline not found.' });
+        return;
+      }
+      res.json({ category });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/categories', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      const nameEn = typeof body.name_en === 'string' ? body.name_en.trim() : '';
+      const nameAr = typeof body.name_ar === 'string' ? body.name_ar.trim() : '';
+      if (!nameEn || !nameAr) {
+        res.status(400).json({ error: 'English name and Arabic name are required.' });
+        return;
+      }
+      const created = createCategory({
+        name_en: nameEn,
+        name_ar: nameAr,
+        name_fr: typeof body.name_fr === 'string' ? body.name_fr : undefined,
+        name_es: typeof body.name_es === 'string' ? body.name_es : undefined,
+        description_en: typeof body.description_en === 'string' ? body.description_en : undefined,
+        description_ar: typeof body.description_ar === 'string' ? body.description_ar : undefined,
+        subcategories: Array.isArray(body.subcategories) ? body.subcategories.map(String) : [],
+        icon: typeof body.icon === 'string' ? body.icon : 'book-open',
+        is_featured: body.is_featured !== false,
+        display_order: typeof body.display_order === 'number' ? body.display_order : 50,
+      });
+      res.status(201).json({ category: created });
+    } catch (err: any) {
+      const status = String(err.message || '').includes('already exists') ? 409 : 400;
+      res.status(status).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/categories/:id', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      const updated = updateCategory(req.params.id, body);
+      if (!updated) {
+        res.status(404).json({ error: 'Category not found.' });
+        return;
+      }
+      res.json({ category: updated });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/categories/:id', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const result = deleteCategory(req.params.id);
+      if (!result.deleted) {
+        res.status(409).json({ error: result.reason || 'Could not delete category.' });
+        return;
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Query terms with full filters & pagination (public read)
   app.get('/api/terms', (req: Request, res: Response) => {
     try {
       const queryParam = req.query.query || req.query.q;
       const statusParam = req.query.reviewStatus || req.query.status;
+      const rawLang = typeof req.query.language === 'string' ? req.query.language : 'all';
+      const language: SearchLanguageScope = (VALID_SEARCH_LANGUAGES as readonly string[]).includes(rawLang)
+        ? (rawLang as SearchLanguageScope)
+        : 'all';
+      const rawScope = typeof req.query.termScope === 'string' ? req.query.termScope : 'all';
+      const termScope: TermScope | 'all' =
+        rawScope === 'specialized' || rawScope === 'general' ? rawScope : 'all';
+
       const {
         category,
+        discipline,
         subcategory,
         partOfSpeech,
         hasEgyptian,
@@ -322,9 +420,12 @@ async function createServer() {
       const result = queryTerms({
         query: queryParam ? String(queryParam) : undefined,
         category: category ? String(category) : undefined,
+        discipline: discipline ? String(discipline) : undefined,
         subcategory: subcategory ? String(subcategory) : undefined,
         partOfSpeech: partOfSpeech ? String(partOfSpeech) : undefined,
         reviewStatus: statusParam ? String(statusParam) : undefined,
+        termScope,
+        language,
         hasEgyptian: hasEgyptian === 'true',
         hasPlural: hasPlural === 'true',
         hasVerbForm: hasVerbForm === 'true',
@@ -332,6 +433,35 @@ async function createServer() {
         limit: limit ? Number(limit) : 12,
         sortBy: (sortBy as any) || 'created',
         sortOrder: (sortOrder as any) || 'desc',
+      });
+
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3-Tier Intelligent Search (Exact Matches vs Related Terms vs Suggested Terminology)
+  app.get('/api/terms/search', (req: Request, res: Response) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : typeof req.query.query === 'string' ? req.query.query : '';
+      const rawLang = typeof req.query.language === 'string' ? req.query.language : typeof req.query.lang === 'string' ? req.query.lang : 'all';
+      const language: SearchLanguageScope = (VALID_SEARCH_LANGUAGES as readonly string[]).includes(rawLang)
+        ? (rawLang as SearchLanguageScope)
+        : 'all';
+      const rawScope = typeof req.query.termScope === 'string' ? req.query.termScope : 'all';
+      const termScope: TermScope | 'all' =
+        rawScope === 'specialized' || rawScope === 'general' ? rawScope : 'all';
+      const limit = req.query.limit ? Math.min(60, Math.max(1, Number(req.query.limit) || 24)) : 24;
+
+      const result = searchTerminologyTiered({
+        query: q,
+        category: typeof req.query.category === 'string' ? req.query.category : undefined,
+        discipline: typeof req.query.discipline === 'string' ? req.query.discipline : undefined,
+        subcategory: typeof req.query.subcategory === 'string' ? req.query.subcategory : undefined,
+        language,
+        termScope,
+        limit,
       });
 
       res.json(result);
@@ -377,8 +507,8 @@ async function createServer() {
         res.status(400).json({ error: 'English term and Arabic term are required.' });
         return;
       }
-      if (body.category && !(VALID_CATEGORIES as readonly string[]).includes(body.category)) {
-        res.status(400).json({ error: 'Invalid category provided.' });
+      if (body.category && !isValidCategoryOrDiscipline(String(body.category))) {
+        res.status(400).json({ error: 'Invalid category or discipline provided.' });
         return;
       }
 
@@ -403,8 +533,8 @@ async function createServer() {
   app.put('/api/terms/:id', requireAdminAuth, (req: Request, res: Response) => {
     try {
       const body = req.body || {};
-      if (body.category && !(VALID_CATEGORIES as readonly string[]).includes(body.category)) {
-        res.status(400).json({ error: 'Invalid category provided.' });
+      if (body.category && !isValidCategoryOrDiscipline(String(body.category))) {
+        res.status(400).json({ error: 'Invalid category or discipline provided.' });
         return;
       }
       const reason = typeof body.revision_reason === 'string' && body.revision_reason.trim()
@@ -624,9 +754,8 @@ async function createServer() {
 
     const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
     const requestedCategory =
-      typeof req.body?.category === 'string' &&
-      (VALID_CATEGORIES as readonly string[]).includes(req.body.category)
-        ? req.body.category
+      typeof req.body?.category === 'string' && isValidCategoryOrDiscipline(req.body.category)
+        ? req.body.category.trim()
         : '';
 
     if (!query || query.length > 150) {
@@ -653,23 +782,19 @@ async function createServer() {
     }
 
     try {
-      const prompt = `Create a high-precision, scholarly bilingual English-to-Arabic terminology entry for: "${query}".
-${requestedCategory ? `Assign to category: "${requestedCategory}".` : 'Select the single best category from: City and Transportation, Basic Verbs, Clothing, Crime and Punishment, Religion, Sports and Hobbies, Technology, War, Work and Money.'}`;
+      const prompt = `Create a high-precision, scholarly multilingual terminology entry (English, Arabic, French, Spanish) for: "${query}".
+${requestedCategory ? `Assign to discipline/category: "${requestedCategory}".` : 'Select the single best academic discipline from: Media and Communication, Technology and Artificial Intelligence, Medicine and Health Sciences, Law, Economics and Business, Education, Political Science and International Relations, Islamic Studies, Engineering, Social Sciences.'}`;
 
       const response = await generateContentWithResilience(ai, {
         thinkingLevel: ThinkingLevel.LOW,
         contents: prompt,
         config: {
-          systemInstruction: `You are an expert English-Arabic terminologist, dialectologist, and lexicographer specializing in Modern Standard Arabic (MSA) and Egyptian Arabic.
+          systemInstruction: `You are an expert multilingual terminologist and Arabic lexicographer specializing in Modern Standard Arabic (MSA), Egyptian Arabic, French, and Spanish academic terminology.
 Rules:
-1. Always use established Modern Standard Arabic, translated by meaning and domain context.
+1. Always use established Modern Standard Arabic technical terminology translated by domain meaning.
 2. Provide FULL Arabic diacritics (tashkeel/harakat) on arabic_term, definition_ar, example_ar, and egyptian_arabic.
-3. Category MUST be one of: "City and Transportation", "Basic Verbs", "Clothing", "Crime and Punishment", "Religion", "Sports and Hobbies", "Technology", "War", "Work and Money".
-4. Provide a realistic, organized subcategory (e.g. Public Transit, Everyday Wear, Courts & Trials, Software & Computing, etc.).
-5. Include Egyptian Arabic colloquial equivalent (العامية المصرية) and its phonetic transliteration if commonly used.
-6. For nouns, provide the broken/sound plural (الجمع) and its transliteration if applicable.
-7. For verbs, provide the verb_form object with past (الماضي), present (المضارع), masdar (المصدر), and form_number (e.g. Form I, Form II, etc.).
-8. In usage_notes, detail MSA usage vs dialects (Egyptian, Levantine, Gulf, Maghrebi).`,
+3. Category MUST match one of the platform's specialized academic disciplines (e.g. "Media and Communication", "Technology and Artificial Intelligence", "Medicine and Health Sciences", "Law", "Economics and Business", "Education", "Political Science and International Relations", "Islamic Studies", "Engineering", "Social Sciences").
+4. Provide a realistic academic subcategory, detailed_explanation, French/Spanish equivalents, and usage_notes.`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -745,12 +870,15 @@ Rules:
       }
 
       const parsed = JSON.parse(rawText);
-      const validCat: CategoryName = (VALID_CATEGORIES as readonly string[]).includes(parsed.category)
-        ? (parsed.category as CategoryName)
-        : (requestedCategory as CategoryName) || 'Work and Money';
+      const validCat: CategoryName =
+        parsed.category && isValidCategoryOrDiscipline(String(parsed.category))
+          ? String(parsed.category)
+          : requestedCategory || 'Economics and Business';
 
       const inserted = insertTerm({
         category: validCat,
+        discipline: validCat,
+        term_scope: 'specialized',
         subcategory: parsed.subcategory || 'General',
         english_term: (parsed.english_term || query).trim(),
         english_meanings: Array.isArray(parsed.english_meanings) ? parsed.english_meanings : [],

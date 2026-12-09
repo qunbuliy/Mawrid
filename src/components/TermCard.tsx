@@ -28,21 +28,27 @@ export function TermCard({
   const egSpeakKey = `card-eg-${term.id}`;
   const isEgSpeaking = speakingId === egSpeakKey;
 
+  const primaryDomain = term.discipline || term.category;
+
   const whatsappUrl = useMemo(() => {
     const lines = [
-      `*Mawrid Arabic Terminology: ${term.english_term}*`,
+      `*Mawrid Terminology: ${term.english_term}*`,
       `*${term.arabic_term}* (${term.transliteration})`,
-      `${term.category} · ${term.subcategory || 'General'} (${term.part_of_speech})`,
+      `${primaryDomain} · ${term.subcategory || 'General'} (${term.part_of_speech})`,
     ];
 
+    if (term.multilingual_equivalents?.fr) {
+      lines.push(`French: ${term.multilingual_equivalents.fr}`);
+    }
+    if (term.multilingual_equivalents?.es) {
+      lines.push(`Spanish: ${term.multilingual_equivalents.es}`);
+    }
     if (term.egyptian_arabic) {
       lines.push(`Egyptian: ${term.egyptian_arabic} (${term.egyptian_transliteration || ''})`);
     }
-
     if (term.plural) {
       lines.push(`Plural: ${term.plural}`);
     }
-
     if (term.verb_form) {
       const vf =
         typeof term.verb_form === 'object'
@@ -55,15 +61,15 @@ export function TermCard({
     lines.push(`"${term.example_en}"`);
 
     return `https://api.whatsapp.com/send?text=${encodeURIComponent(lines.join('\n'))}`;
-  }, [term]);
+  }, [primaryDomain, term]);
 
   return (
     <article className="rounded-xl p-5 flex flex-col justify-between gap-4 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:border-[#1769AA] dark:hover:border-[#38BDF8]">
       <div className="space-y-3">
-        {/* Category & Subcategory metadata header */}
+        {/* Discipline & Subcategory metadata header */}
         <div className="flex items-center justify-between gap-2 text-xs text-[#526377] dark:text-[#94A3B8]">
           <span className="truncate">
-            <span className="font-semibold text-[#123B5D] dark:text-[#F1F5F9]">{term.category}</span>
+            <span className="font-semibold text-[#123B5D] dark:text-[#F1F5F9]">{primaryDomain}</span>
             {term.subcategory && (
               <>
                 <span aria-hidden="true"> · </span>
@@ -110,13 +116,31 @@ export function TermCard({
                 {term.english_term}
               </h3>
               {term.transliteration && (
-                <span className="text-sm italic text-[#526377] dark:text-[#94A3B8]">
+                <span className="text-sm italic text-[#526377] dark:text-[#94A3B8]" dir="ltr">
                   {term.transliteration}
                 </span>
               )}
             </div>
           </button>
         </div>
+
+        {/* Multilingual Equivalents (FR / ES) */}
+        {(term.multilingual_equivalents?.fr || term.multilingual_equivalents?.es) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#435568] dark:text-[#CBD5E1]" dir="ltr">
+            {term.multilingual_equivalents.fr && (
+              <span>
+                <span className="font-semibold text-[#1769AA] dark:text-[#38BDF8]">FR:</span>{' '}
+                {term.multilingual_equivalents.fr}
+              </span>
+            )}
+            {term.multilingual_equivalents.es && (
+              <span>
+                <span className="font-semibold text-[#1769AA] dark:text-[#38BDF8]">ES:</span>{' '}
+                {term.multilingual_equivalents.es}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Unboxed inline Dialect / Plural / Verb metadata */}
         {(term.egyptian_arabic || term.plural || term.verb_form) && (

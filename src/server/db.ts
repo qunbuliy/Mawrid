@@ -4,12 +4,18 @@ import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 import { STARTER_TERMS } from '../data/glossaryData.ts';
 import { ALL_SOURCE_EXPANDED_TERMS } from '../data/sourceVocabulary.ts';
+import { SPECIALIZED_DISCIPLINES, SPECIALIZED_SEED_TERMS } from '../data/disciplinesData.ts';
 import {
   CategoryName,
+  CategoryRecord,
   ImportReport,
+  MultilingualEquivalents,
   ReviewStatus,
+  SearchLanguageScope,
   TermEntry,
   TermRevision,
+  TermScope,
+  TieredSearchResult,
 } from '../types/glossary.ts';
 import { normalizeArabic, normalizeTransliteration, slugifyTerm } from '../utils/arabic.ts';
 
@@ -26,9 +32,63 @@ export const VALID_CATEGORIES: readonly CategoryName[] = [
   'Technology',
   'War',
   'Work and Money',
+  'Media and Communication',
+  'Technology and Artificial Intelligence',
+  'Medicine and Health Sciences',
+  'Law',
+  'Economics and Business',
+  'Education',
+  'Political Science and International Relations',
+  'Islamic Studies',
+  'Engineering',
+  'Social Sciences',
 ];
 
 let dbInstance: DatabaseSync | null = null;
+
+export function normalizeMultilingual(text: string): string {
+  if (!text) return '';
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’‘`']/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function computeNormalizedArabic(term: Partial<TermEntry>): string {
+  const parts: string[] = [
+    term.arabic_term || '',
+    term.plural || '',
+    term.egyptian_arabic || '',
+    term.natural_standard_arabic || '',
+    term.natural_egyptian_arabic || '',
+  ];
+  if (typeof term.verb_form === 'object' && term.verb_form) {
+    if (term.verb_form.past) parts.push(term.verb_form.past);
+    if (term.verb_form.present) parts.push(term.verb_form.present);
+    if (term.verb_form.masdar) parts.push(term.verb_form.masdar);
+  }
+  return normalizeArabic(parts.filter(Boolean).join(' '));
+}
+
+export function computeNormalizedTransliteration(term: Partial<TermEntry>): string {
+  return normalizeTransliteration(
+    [term.transliteration, term.egyptian_transliteration, term.plural_transliteration]
+      .filter(Boolean)
+      .join(' ')
+  );
+}
+
+export function computeNormalizedMultilingual(eq?: MultilingualEquivalents): string {
+  if (!eq || typeof eq !== 'object') return '';
+  return normalizeMultilingual(
+    Object.values(eq)
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' | ')
+  );
+}
 
 function ensureSchemaUpgrades(db: DatabaseSync): void {
   const cols = db.prepare('PRAGMA table_info(terms)').all() as Array<{ name: string }>;
@@ -49,6 +109,13 @@ function ensureSchemaUpgrades(db: DatabaseSync): void {
       name: 'transliteration_normalized',
       sql: 'ALTER TABLE terms ADD COLUMN transliteration_normalized TEXT',
     },
+    { name: 'discipline', sql: 'ALTER TABLE terms ADD COLUMN discipline TEXT' },
+    { name: 'term_scope', sql: "ALTER TABLE terms ADD COLUMN term_scope TEXT NOT NULL DEFAULT 'general'" },
+    { name: 'multilingual_equivalents', sql: 'ALTER TABLE terms ADD COLUMN multilingual_equivalents TEXT' },
+    { name: 'multilingual_normalized', sql: 'ALTER TABLE terms ADD COLUMN multilingual_normalized TEXT' },
+    { name: 'detailed_explanation', sql: 'ALTER TABLE terms ADD COLUMN detailed_explanation TEXT' },
+    { name: 'source_reference', sql: 'ALTER TABLE terms ADD COLUMN source_reference TEXT' },
+    { name: 'verified_at', sql: 'ALTER TABLE terms ADD COLUMN verified_at TEXT' },
   ];
 
   for (const col of optionalColumns) {
@@ -59,6 +126,29 @@ function ensureSchemaUpgrades(db: DatabaseSync): void {
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_terms_tr_norm ON terms(transliteration_normalized);
+    CREATE INDEX IF NOT EXISTS idx_terms_discipline ON terms(discipline);
+    CREATE INDEX IF NOT EXISTS idx_terms_scope ON terms(term_scope);
+    CREATE INDEX IF NOT EXISTS idx_terms_multi_norm ON terms(multilingual_normalized);
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id TEXT PRIMARY KEY,
+      slug TEXT UNIQUE NOT NULL,
+      name_en TEXT NOT NULL,
+      name_ar TEXT NOT NULL,
+      name_fr TEXT,
+      name_es TEXT,
+      description_en TEXT NOT NULL,
+      description_ar TEXT NOT NULL,
+      subcategories TEXT NOT NULL DEFAULT '[]',
+      icon TEXT NOT NULL DEFAULT 'book-open',
+      is_featured INTEGER NOT NULL DEFAULT 1,
+      display_order INTEGER NOT NULL DEFAULT 100,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_categories_slug ON categories(slug);
+    CREATE INDEX IF NOT EXISTS idx_categories_order ON categories(display_order);
 
     CREATE TABLE IF NOT EXISTS term_revisions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,6 +199,39 @@ function ensureSchemaUpgrades(db: DatabaseSync): void {
   }
 }
 
+function seedCategories(db: DatabaseSync): void {
+  const insertCat = db.prepare(`
+    INSERT OR IGNORE INTO categories (
+      id, slug, name_en, name_ar, name_fr, name_es,
+      description_en, description_ar, subcategories, icon, is_featured, display_order
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const d of SPECIALIZED_DISCIPLINES) {
+      insertCat.run(
+        d.id,
+        d.slug,
+        d.name_en,
+        d.name_ar,
+        d.name_fr || null,
+        d.name_es || null,
+        d.description_en,
+        d.description_ar,
+        JSON.stringify(d.subcategories || []),
+        d.icon || 'book-open',
+        d.is_featured ? 1 : 0,
+        d.display_order
+      );
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
 function recordRevisionStmt(
   db: DatabaseSync,
   termId: string,
@@ -120,14 +243,6 @@ function recordRevisionStmt(
   ).run(termId, JSON.stringify(previousSnapshot), reason);
 }
 
-/**
- * Non-destructive linguistic audit pass:
- * - Preserves every original record in `term_revisions` before any fix.
- * - Fixes grammatical case-ending errors after preposition فِي in templated Arabic examples.
- * - Fixes verified Arabic lexical/diacritic errors discovered in audit (e.g. كُفْر -> كَفْر for Hamlet,
- *   رَفَعَ vs Egyptian شَالَ for "To lift", and جِسْرٌ عُلْوِيٌّ vs Egyptian كُوبْرِي).
- * - Flags entries whose MSA field mixes slash alternatives or colloquial labels for manual review.
- */
 function runLinguisticQualityPass(db: DatabaseSync): void {
   const alreadyApplied = db
     .prepare("SELECT key FROM app_migrations WHERE key = 'linguistic_audit_v1'")
@@ -156,7 +271,6 @@ function runLinguisticQualityPass(db: DatabaseSync): void {
       updateExampleStmt.run(bad, good, `%${bad}%`);
     }
 
-    // Specific verified linguistic corrections with full revision snapshots preserved
     const hamletRow = db.prepare('SELECT * FROM terms WHERE id = ?').get('bulk-ct-1066');
     if (hamletRow) {
       const prev = parseDbRow(hamletRow);
@@ -256,7 +370,6 @@ function runLinguisticQualityPass(db: DatabaseSync): void {
       );
     }
 
-    // Flag non-verb entries that mix slash options or parenthetical dialect notes in english_term for human lexical review
     const mixedNonVerbRows = db
       .prepare(
         `SELECT * FROM terms WHERE part_of_speech NOT LIKE '%verb%' AND (arabic_term LIKE '%/%' OR english_term LIKE '%(Egyptian)%')`
@@ -318,7 +431,6 @@ function runLinguisticQualityPassV2(db: DatabaseSync): void {
       updateDefStmt.run(bad, good, `%${bad}%`);
     }
 
-    // Ensure bulk-vb-488 verb_form JSON reflects MSA رَفَعَ / يَرْفَعُ (keeping colloquial شَال / يِشِيل in Egyptian field)
     const liftRow = db.prepare('SELECT * FROM terms WHERE id = ?').get('bulk-vb-488');
     if (liftRow) {
       const prev = parseDbRow(liftRow);
@@ -357,6 +469,217 @@ function runLinguisticQualityPassV2(db: DatabaseSync): void {
   }
 }
 
+export function inferDisciplineAndScope(
+  category: string,
+  subcategory: string,
+  explicitDiscipline?: string,
+  explicitScope?: TermScope
+): { discipline: string; term_scope: TermScope } {
+  const cat = (category || '').trim();
+  const sub = (subcategory || '').trim();
+
+  if (explicitDiscipline && explicitScope) {
+    return { discipline: explicitDiscipline, term_scope: explicitScope };
+  }
+
+  // Already one of the 10 specialized disciplines
+  const disciplineMatch = SPECIALIZED_DISCIPLINES.find(
+    (d) => d.name_en.toLowerCase() === cat.toLowerCase()
+  );
+  if (disciplineMatch) {
+    return {
+      discipline: explicitDiscipline || disciplineMatch.name_en,
+      term_scope: explicitScope || 'specialized',
+    };
+  }
+
+  // Careful, accurate domain classification without breaking existing `category`
+  if (cat === 'Technology') {
+    if (
+      [
+        'Telecommunications',
+        'Semiconductors',
+        'Infrastructure',
+        'Energy Tech',
+        'Space Tech',
+        'Electronics',
+      ].includes(sub)
+    ) {
+      return { discipline: 'Engineering', term_scope: 'specialized' };
+    }
+    if (sub === 'HealthTech') {
+      return { discipline: 'Medicine and Health Sciences', term_scope: 'specialized' };
+    }
+    if (sub === 'EdTech') {
+      return { discipline: 'Education', term_scope: 'specialized' };
+    }
+    if (sub === 'Fintech') {
+      return { discipline: 'Economics and Business', term_scope: 'specialized' };
+    }
+    if (['Accessories', 'Tech Verbs'].includes(sub)) {
+      return {
+        discipline: 'Technology and Artificial Intelligence',
+        term_scope: 'general',
+      };
+    }
+    return {
+      discipline: 'Technology and Artificial Intelligence',
+      term_scope: 'specialized',
+    };
+  }
+
+  if (cat === 'Crime and Punishment') {
+    if (sub === 'Criminology') {
+      return { discipline: 'Social Sciences', term_scope: 'specialized' };
+    }
+    if (sub.includes('Verbs')) {
+      return { discipline: 'Law', term_scope: 'general' };
+    }
+    return { discipline: 'Law', term_scope: 'specialized' };
+  }
+
+  if (cat === 'Work and Money') {
+    if (sub === 'Journalism & Media') {
+      return { discipline: 'Media and Communication', term_scope: 'specialized' };
+    }
+    if (sub === 'Corporate Law' || sub === 'Contracts') {
+      return { discipline: 'Law', term_scope: 'specialized' };
+    }
+    if (
+      [
+        'Professions',
+        'Workplace & Office',
+        'Workplace Verbs',
+        'Financial Verbs',
+        'Trade Verbs',
+        'Economics Verbs',
+        'Real Estate Verbs',
+      ].includes(sub)
+    ) {
+      return { discipline: 'Economics and Business', term_scope: 'general' };
+    }
+    return { discipline: 'Economics and Business', term_scope: 'specialized' };
+  }
+
+  if (cat === 'Religion') {
+    if (sub === 'Islamic Education') {
+      return { discipline: 'Education', term_scope: 'specialized' };
+    }
+    if (sub === 'Islamic Governance') {
+      return {
+        discipline: 'Political Science and International Relations',
+        term_scope: 'specialized',
+      };
+    }
+    if (sub === 'Islamic Finance') {
+      return { discipline: 'Economics and Business', term_scope: 'specialized' };
+    }
+    if (sub === 'Religious Verbs') {
+      return { discipline: 'Islamic Studies', term_scope: 'general' };
+    }
+    return { discipline: 'Islamic Studies', term_scope: 'specialized' };
+  }
+
+  if (cat === 'War') {
+    if (
+      [
+        'Diplomacy & Peace',
+        'International Security',
+        'Humanitarian Law',
+        'Law of War',
+        'Treaties & International Law',
+        'Peacekeeping & Diplomacy',
+        'Arms Control',
+        'Defense Policy',
+        'Strategy',
+        'Conflict & Strategy',
+      ].includes(sub)
+    ) {
+      return {
+        discipline: 'Political Science and International Relations',
+        term_scope: 'specialized',
+      };
+    }
+    if (sub === 'Military Medicine') {
+      return { discipline: 'Medicine and Health Sciences', term_scope: 'specialized' };
+    }
+    return {
+      discipline: 'Political Science and International Relations',
+      term_scope: 'general',
+    };
+  }
+
+  // Ordinary vocabulary categories preserved intact as general lexicon
+  return {
+    discipline: explicitDiscipline || cat,
+    term_scope: explicitScope || 'general',
+  };
+}
+
+function runDisciplineClassificationMigration(db: DatabaseSync): void {
+  const alreadyApplied = db
+    .prepare("SELECT key FROM app_migrations WHERE key = 'terminology_disciplines_v3'")
+    .get();
+  if (alreadyApplied) return;
+
+  const rows = db
+    .prepare(
+      `SELECT id, category, subcategory, discipline, term_scope, multilingual_equivalents, review_status, created_at, updated_at
+       FROM terms`
+    )
+    .all() as Array<{
+    id: string;
+    category: string;
+    subcategory: string;
+    discipline: string | null;
+    term_scope: string | null;
+    multilingual_equivalents: string | null;
+    review_status: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  const upd = db.prepare(`
+    UPDATE terms SET
+      discipline = ?,
+      term_scope = ?,
+      multilingual_normalized = COALESCE(multilingual_normalized, ?),
+      verified_at = COALESCE(verified_at, ?)
+    WHERE id = ?
+  `);
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const r of rows) {
+      const inferred = inferDisciplineAndScope(
+        r.category,
+        r.subcategory,
+        r.discipline || undefined,
+        r.term_scope === 'specialized' || r.term_scope === 'general'
+          ? (r.term_scope as TermScope)
+          : undefined
+      );
+      let multiNorm = '';
+      if (r.multilingual_equivalents) {
+        try {
+          multiNorm = computeNormalizedMultilingual(JSON.parse(r.multilingual_equivalents));
+        } catch {}
+      }
+      const verifiedDate =
+        r.review_status === 'approved'
+          ? (r.updated_at || r.created_at || '2026-12-08').slice(0, 10)
+          : null;
+      upd.run(inferred.discipline, inferred.term_scope, multiNorm || null, verifiedDate, r.id);
+    }
+
+    db.prepare("INSERT INTO app_migrations (key) VALUES ('terminology_disciplines_v3')").run();
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
 export function getDatabase(): DatabaseSync {
   if (dbInstance) return dbInstance;
 
@@ -373,7 +696,9 @@ export function getDatabase(): DatabaseSync {
       id TEXT PRIMARY KEY,
       slug TEXT UNIQUE NOT NULL,
       category TEXT NOT NULL,
+      discipline TEXT,
       subcategory TEXT NOT NULL DEFAULT 'General',
+      term_scope TEXT NOT NULL DEFAULT 'general',
       english_term TEXT NOT NULL,
       english_meanings TEXT,
       arabic_term TEXT NOT NULL,
@@ -381,12 +706,15 @@ export function getDatabase(): DatabaseSync {
       transliteration TEXT NOT NULL,
       egyptian_arabic TEXT,
       egyptian_transliteration TEXT,
+      multilingual_equivalents TEXT,
+      multilingual_normalized TEXT,
       plural TEXT,
       plural_transliteration TEXT,
       verb_form TEXT,
       part_of_speech TEXT NOT NULL,
       definition_en TEXT NOT NULL,
       definition_ar TEXT NOT NULL,
+      detailed_explanation TEXT,
       example_en TEXT NOT NULL,
       example_ar TEXT NOT NULL,
       synonyms_en TEXT,
@@ -398,6 +726,8 @@ export function getDatabase(): DatabaseSync {
       linguistic_context TEXT,
       usage_notes TEXT,
       source_notes TEXT,
+      source_reference TEXT,
+      verified_at TEXT,
       review_status TEXT NOT NULL DEFAULT 'approved',
       is_ai_generated INTEGER NOT NULL DEFAULT 0,
       is_term_of_day INTEGER NOT NULL DEFAULT 0,
@@ -421,13 +751,11 @@ export function getDatabase(): DatabaseSync {
   `);
 
   ensureSchemaUpgrades(db);
-
-  // Non-destructive seeding of starter and source terms
+  seedCategories(db);
   seedStarterTerms(db);
-
-  // Non-destructive Arabic quality audit passes (save revisions)
   runLinguisticQualityPass(db);
   runLinguisticQualityPassV2(db);
+  runDisciplineClassificationMigration(db);
 
   dbInstance = db;
   return dbInstance;
@@ -467,30 +795,6 @@ export function verifyDbAdminPassword(password: string): boolean {
   }
 }
 
-export function computeNormalizedArabic(term: Partial<TermEntry>): string {
-  const parts: string[] = [
-    term.arabic_term || '',
-    term.plural || '',
-    term.egyptian_arabic || '',
-    term.natural_standard_arabic || '',
-    term.natural_egyptian_arabic || '',
-  ];
-  if (typeof term.verb_form === 'object' && term.verb_form) {
-    if (term.verb_form.past) parts.push(term.verb_form.past);
-    if (term.verb_form.present) parts.push(term.verb_form.present);
-    if (term.verb_form.masdar) parts.push(term.verb_form.masdar);
-  }
-  return normalizeArabic(parts.filter(Boolean).join(' '));
-}
-
-export function computeNormalizedTransliteration(term: Partial<TermEntry>): string {
-  return normalizeTransliteration(
-    [term.transliteration, term.egyptian_transliteration, term.plural_transliteration]
-      .filter(Boolean)
-      .join(' ')
-  );
-}
-
 function seedStarterTerms(db: DatabaseSync): void {
   const existingRows = db
     .prepare('SELECT id, slug, LOWER(english_term) as en_lower, arabic_normalized FROM terms')
@@ -510,27 +814,27 @@ function seedStarterTerms(db: DatabaseSync): void {
 
   const insertStmt = db.prepare(`
     INSERT OR IGNORE INTO terms (
-      id, slug, category, subcategory, english_term, english_meanings,
+      id, slug, category, discipline, subcategory, term_scope, english_term, english_meanings,
       arabic_term, arabic_normalized, transliteration, transliteration_normalized,
-      egyptian_arabic, egyptian_transliteration,
+      egyptian_arabic, egyptian_transliteration, multilingual_equivalents, multilingual_normalized,
       plural, plural_transliteration, verb_form,
-      part_of_speech, definition_en, definition_ar, example_en, example_ar,
+      part_of_speech, definition_en, definition_ar, detailed_explanation, example_en, example_ar,
       synonyms_en, synonyms_ar, idioms,
       literal_translation, natural_standard_arabic, natural_egyptian_arabic, linguistic_context,
-      usage_notes, source_notes, review_status, is_ai_generated, is_term_of_day
+      usage_notes, source_notes, source_reference, verified_at, review_status, is_ai_generated, is_term_of_day
     ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?,
-      ?, ?,
-      ?, ?, ?,
-      ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?,
-      ?, ?, ?, ?, ?
+      ?, ?, ?, ?, ?, ?, ?
     )
   `);
 
-  const combinedSeed = [...STARTER_TERMS, ...ALL_SOURCE_EXPANDED_TERMS];
+  const combinedSeed = [...SPECIALIZED_SEED_TERMS, ...STARTER_TERMS, ...ALL_SOURCE_EXPANDED_TERMS];
 
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -538,6 +842,7 @@ function seedStarterTerms(db: DatabaseSync): void {
       const enLower = (term.english_term || '').trim().toLowerCase();
       const arNorm = computeNormalizedArabic(term);
       const trNorm = computeNormalizedTransliteration(term);
+      const multiNorm = computeNormalizedMultilingual(term.multilingual_equivalents);
       if (!enLower || !arNorm) continue;
       if (
         seenIds.has(term.id) ||
@@ -553,11 +858,20 @@ function seedStarterTerms(db: DatabaseSync): void {
       seenEnglish.add(enLower);
       seenArabic.add(arNorm);
 
+      const inferred = inferDisciplineAndScope(
+        term.category,
+        term.subcategory || 'General',
+        term.discipline,
+        term.term_scope
+      );
+
       insertStmt.run(
         term.id,
         term.slug,
         term.category,
+        inferred.discipline,
         term.subcategory || 'General',
+        inferred.term_scope,
         term.english_term,
         JSON.stringify(term.english_meanings || []),
         term.arabic_term,
@@ -566,12 +880,15 @@ function seedStarterTerms(db: DatabaseSync): void {
         trNorm,
         term.egyptian_arabic || null,
         term.egyptian_transliteration || null,
+        term.multilingual_equivalents ? JSON.stringify(term.multilingual_equivalents) : null,
+        multiNorm || null,
         term.plural || null,
         term.plural_transliteration || null,
         term.verb_form ? JSON.stringify(term.verb_form) : null,
         term.part_of_speech,
         term.definition_en,
         term.definition_ar,
+        term.detailed_explanation || null,
         term.example_en,
         term.example_ar,
         JSON.stringify(term.synonyms_en || []),
@@ -583,6 +900,8 @@ function seedStarterTerms(db: DatabaseSync): void {
         term.linguistic_context || null,
         term.usage_notes || '',
         term.source_notes || null,
+        term.source_reference || null,
+        term.verified_at || (term.review_status === 'approved' ? '2026-12-08' : null),
         term.review_status,
         term.is_ai_generated ? 1 : 0,
         term.is_term_of_day ? 1 : 0
@@ -595,12 +914,240 @@ function seedStarterTerms(db: DatabaseSync): void {
   }
 }
 
+export function isValidCategoryOrDiscipline(name: string): boolean {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return false;
+  if ((VALID_CATEGORIES as readonly string[]).includes(trimmed)) return true;
+  const db = getDatabase();
+  const row = db
+    .prepare('SELECT id FROM categories WHERE LOWER(name_en) = LOWER(?) OR LOWER(slug) = LOWER(?) LIMIT 1')
+    .get(trimmed, trimmed);
+  return Boolean(row);
+}
+
+function parseCategoryRow(row: any, termCount?: number): CategoryRecord {
+  let subcategories: string[] = [];
+  if (row.subcategories) {
+    try {
+      const parsed = JSON.parse(row.subcategories);
+      if (Array.isArray(parsed)) subcategories = parsed.map(String);
+    } catch {}
+  }
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    name_en: String(row.name_en),
+    name_ar: String(row.name_ar),
+    name_fr: row.name_fr || undefined,
+    name_es: row.name_es || undefined,
+    description_en: String(row.description_en || ''),
+    description_ar: String(row.description_ar || ''),
+    subcategories,
+    icon: String(row.icon || 'book-open'),
+    is_featured: Boolean(row.is_featured),
+    display_order: Number(row.display_order || 100),
+    term_count: termCount,
+  };
+}
+
+export function getCategories(includeCounts = true): CategoryRecord[] {
+  const db = getDatabase();
+  const rows = db
+    .prepare('SELECT * FROM categories ORDER BY display_order ASC, name_en ASC')
+    .all() as any[];
+
+  if (!includeCounts) {
+    return rows.map((r) => parseCategoryRow(r));
+  }
+
+  const countRows = db
+    .prepare(
+      `SELECT COALESCE(discipline, category) as disc, COUNT(*) as c
+       FROM terms
+       WHERE term_scope = 'specialized'
+       GROUP BY COALESCE(discipline, category)`
+    )
+    .all() as Array<{ disc: string; c: number }>;
+
+  const countMap = new Map<string, number>();
+  for (const cr of countRows) {
+    countMap.set(cr.disc, cr.c);
+  }
+
+  return rows.map((r) => parseCategoryRow(r, countMap.get(String(r.name_en)) || 0));
+}
+
+export function getCategoryBySlug(slugOrId: string): CategoryRecord | null {
+  const db = getDatabase();
+  const row = db
+    .prepare('SELECT * FROM categories WHERE slug = ? OR id = ? OR LOWER(name_en) = LOWER(?) LIMIT 1')
+    .get(slugOrId, slugOrId, slugOrId) as any;
+  if (!row) return null;
+  const countRow = db
+    .prepare(
+      `SELECT COUNT(*) as c FROM terms WHERE (discipline = ? OR category = ?) AND term_scope = 'specialized'`
+    )
+    .get(row.name_en, row.name_en) as { c: number };
+  return parseCategoryRow(row, countRow.c);
+}
+
+export function createCategory(input: {
+  name_en: string;
+  name_ar: string;
+  name_fr?: string;
+  name_es?: string;
+  description_en?: string;
+  description_ar?: string;
+  subcategories?: string[];
+  icon?: string;
+  is_featured?: boolean;
+  display_order?: number;
+}): CategoryRecord {
+  const db = getDatabase();
+  const nameEn = input.name_en.trim();
+  const nameAr = input.name_ar.trim();
+  const baseSlug = slugifyTerm('disc', nameEn).replace(/^disc-/, '') || `category-${Date.now()}`;
+
+  const existing = db
+    .prepare('SELECT id FROM categories WHERE slug = ? OR LOWER(name_en) = LOWER(?)')
+    .get(baseSlug, nameEn);
+  if (existing) {
+    throw new Error('A category or discipline with this name already exists.');
+  }
+
+  const id = baseSlug;
+  const subcategories = Array.isArray(input.subcategories)
+    ? input.subcategories.map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  db.prepare(
+    `INSERT INTO categories (
+      id, slug, name_en, name_ar, name_fr, name_es,
+      description_en, description_ar, subcategories, icon, is_featured, display_order
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    baseSlug,
+    nameEn,
+    nameAr,
+    input.name_fr?.trim() || null,
+    input.name_es?.trim() || null,
+    (input.description_en || '').trim() || `Specialized multilingual terminology in ${nameEn}.`,
+    (input.description_ar || '').trim() || `مصطلحات علمية ومهنية متخصصة في مجال ${nameAr}.`,
+    JSON.stringify(subcategories),
+    (input.icon || 'book-open').trim(),
+    input.is_featured === false ? 0 : 1,
+    typeof input.display_order === 'number' ? input.display_order : 50
+  );
+
+  return getCategoryBySlug(baseSlug)!;
+}
+
+export function updateCategory(
+  idOrSlug: string,
+  updates: Partial<{
+    name_en: string;
+    name_ar: string;
+    name_fr: string;
+    name_es: string;
+    description_en: string;
+    description_ar: string;
+    subcategories: string[];
+    icon: string;
+    is_featured: boolean;
+    display_order: number;
+  }>
+): CategoryRecord | null {
+  const db = getDatabase();
+  const existing = getCategoryBySlug(idOrSlug);
+  if (!existing) return null;
+
+  const nameEn = updates.name_en !== undefined ? updates.name_en.trim() : existing.name_en;
+  const nameAr = updates.name_ar !== undefined ? updates.name_ar.trim() : existing.name_ar;
+  const subcategories =
+    updates.subcategories !== undefined
+      ? updates.subcategories.map((s) => s.trim()).filter(Boolean)
+      : existing.subcategories;
+
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.prepare(
+      `UPDATE categories SET
+        name_en = ?,
+        name_ar = ?,
+        name_fr = ?,
+        name_es = ?,
+        description_en = ?,
+        description_ar = ?,
+        subcategories = ?,
+        icon = ?,
+        is_featured = ?,
+        display_order = ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`
+    ).run(
+      nameEn,
+      nameAr,
+      updates.name_fr !== undefined ? updates.name_fr.trim() || null : existing.name_fr || null,
+      updates.name_es !== undefined ? updates.name_es.trim() || null : existing.name_es || null,
+      updates.description_en !== undefined ? updates.description_en.trim() : existing.description_en,
+      updates.description_ar !== undefined ? updates.description_ar.trim() : existing.description_ar,
+      JSON.stringify(subcategories),
+      updates.icon !== undefined ? updates.icon.trim() : existing.icon,
+      updates.is_featured !== undefined
+        ? updates.is_featured
+          ? 1
+          : 0
+        : existing.is_featured
+        ? 1
+        : 0,
+      updates.display_order !== undefined ? updates.display_order : existing.display_order,
+      existing.id
+    );
+
+    if (nameEn !== existing.name_en) {
+      db.prepare('UPDATE terms SET discipline = ? WHERE discipline = ?').run(nameEn, existing.name_en);
+      db.prepare('UPDATE terms SET category = ? WHERE category = ?').run(nameEn, existing.name_en);
+    }
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  return getCategoryBySlug(existing.id);
+}
+
+export function deleteCategory(idOrSlug: string): { deleted: boolean; reason?: string } {
+  const db = getDatabase();
+  const existing = getCategoryBySlug(idOrSlug);
+  if (!existing) return { deleted: false, reason: 'Category not found.' };
+
+  const countRow = db
+    .prepare('SELECT COUNT(*) as c FROM terms WHERE discipline = ? OR category = ?')
+    .get(existing.name_en, existing.name_en) as { c: number };
+
+  if (countRow.c > 0) {
+    return {
+      deleted: false,
+      reason: `Cannot delete "${existing.name_en}" while ${countRow.c} terms remain assigned to it.`,
+    };
+  }
+
+  db.prepare('DELETE FROM categories WHERE id = ?').run(existing.id);
+  return { deleted: true };
+}
+
 export interface GetTermsOptions {
   query?: string;
   category?: string;
+  discipline?: string;
   subcategory?: string;
   partOfSpeech?: string;
   reviewStatus?: string;
+  termScope?: TermScope | 'all';
+  language?: SearchLanguageScope;
   hasEgyptian?: boolean;
   hasPlural?: boolean;
   hasVerbForm?: boolean;
@@ -624,6 +1171,16 @@ export function parseDbRow(row: any): TermEntry {
   if (row.english_meanings) {
     try {
       englishMeanings = JSON.parse(row.english_meanings);
+    } catch {}
+  }
+
+  let multilingualEquivalents: MultilingualEquivalents | undefined = undefined;
+  if (row.multilingual_equivalents) {
+    try {
+      const parsed = JSON.parse(row.multilingual_equivalents);
+      if (parsed && typeof parsed === 'object') {
+        multilingualEquivalents = parsed;
+      }
     } catch {}
   }
 
@@ -652,19 +1209,23 @@ export function parseDbRow(row: any): TermEntry {
     id: String(row.id),
     slug: String(row.slug),
     category: row.category as CategoryName,
+    discipline: row.discipline ? String(row.discipline) : String(row.category),
     subcategory: String(row.subcategory || 'General'),
+    term_scope: (row.term_scope === 'specialized' ? 'specialized' : 'general') as TermScope,
     english_term: String(row.english_term),
     english_meanings: englishMeanings,
     arabic_term: String(row.arabic_term),
     transliteration: String(row.transliteration || ''),
     egyptian_arabic: row.egyptian_arabic || undefined,
     egyptian_transliteration: row.egyptian_transliteration || undefined,
+    multilingual_equivalents: multilingualEquivalents,
     plural: row.plural || undefined,
     plural_transliteration: row.plural_transliteration || undefined,
     verb_form: verbFormParsed,
     part_of_speech: String(row.part_of_speech),
     definition_en: String(row.definition_en || ''),
     definition_ar: String(row.definition_ar || ''),
+    detailed_explanation: row.detailed_explanation || undefined,
     example_en: String(row.example_en || ''),
     example_ar: String(row.example_ar || ''),
     synonyms_en: synonymsEn,
@@ -676,6 +1237,8 @@ export function parseDbRow(row: any): TermEntry {
     linguistic_context: row.linguistic_context || undefined,
     usage_notes: String(row.usage_notes || ''),
     source_notes: row.source_notes || undefined,
+    source_reference: row.source_reference || undefined,
+    verified_at: row.verified_at || undefined,
     review_status: (row.review_status as ReviewStatus) || 'approved',
     is_ai_generated: Boolean(row.is_ai_generated),
     is_term_of_day: Boolean(row.is_term_of_day),
@@ -693,9 +1256,37 @@ export function queryTerms(options: GetTermsOptions = {}) {
     const qRaw = options.query.trim().toLowerCase();
     const qTr = normalizeTransliteration(options.query);
     const qNorm = normalizeArabic(options.query);
+    const qMulti = normalizeMultilingual(options.query);
     const hasAr = qNorm.length > 0;
+    const lang = options.language || 'all';
 
-    if (hasAr) {
+    if (lang === 'en') {
+      conditions.push(`(
+        LOWER(english_term) LIKE ? OR
+        LOWER(COALESCE(english_meanings, '')) LIKE ? OR
+        LOWER(COALESCE(synonyms_en, '')) LIKE ? OR
+        LOWER(definition_en) LIKE ?
+      )`);
+      params.push(`%${qRaw}%`, `%${qRaw}%`, `%${qRaw}%`, `%${qRaw}%`);
+    } else if (lang === 'ar') {
+      conditions.push(`(
+        arabic_normalized LIKE ? OR
+        LOWER(COALESCE(plural, '')) LIKE ? OR
+        LOWER(COALESCE(synonyms_ar, '')) LIKE ? OR
+        LOWER(definition_ar) LIKE ?
+      )`);
+      params.push(`%${qNorm || qRaw}%`, `%${qRaw}%`, `%${qRaw}%`, `%${qRaw}%`);
+    } else if (lang === 'egyptian') {
+      conditions.push(`(
+        LOWER(COALESCE(egyptian_arabic, '')) LIKE ? OR
+        LOWER(COALESCE(egyptian_transliteration, '')) LIKE ? OR
+        LOWER(COALESCE(natural_egyptian_arabic, '')) LIKE ?
+      )`);
+      params.push(`%${qRaw}%`, `%${qTr || qRaw}%`, `%${qRaw}%`);
+    } else if (lang === 'fr' || lang === 'es') {
+      conditions.push(`COALESCE(multilingual_normalized, '') LIKE ?`);
+      params.push(`%${qMulti || qRaw}%`);
+    } else if (hasAr) {
       conditions.push(`(
         LOWER(english_term) LIKE ? OR
         LOWER(COALESCE(english_meanings, '')) LIKE ? OR
@@ -704,6 +1295,7 @@ export function queryTerms(options: GetTermsOptions = {}) {
         arabic_normalized LIKE ? OR
         LOWER(COALESCE(egyptian_arabic, '')) LIKE ? OR
         LOWER(COALESCE(egyptian_transliteration, '')) LIKE ? OR
+        COALESCE(multilingual_normalized, '') LIKE ? OR
         LOWER(COALESCE(plural, '')) LIKE ? OR
         LOWER(definition_en) LIKE ?
       )`);
@@ -715,6 +1307,7 @@ export function queryTerms(options: GetTermsOptions = {}) {
         `%${qNorm}%`,
         `%${qRaw}%`,
         `%${qRaw}%`,
+        `%${qMulti || qRaw}%`,
         `%${qRaw}%`,
         `%${qRaw}%`
       );
@@ -725,6 +1318,7 @@ export function queryTerms(options: GetTermsOptions = {}) {
         LOWER(transliteration) LIKE ? OR
         COALESCE(transliteration_normalized, '') LIKE ? OR
         LOWER(COALESCE(egyptian_transliteration, '')) LIKE ? OR
+        COALESCE(multilingual_normalized, '') LIKE ? OR
         LOWER(subcategory) LIKE ? OR
         LOWER(definition_en) LIKE ?
       )`);
@@ -734,20 +1328,27 @@ export function queryTerms(options: GetTermsOptions = {}) {
         `%${qRaw}%`,
         `%${qTr || qRaw}%`,
         `%${qRaw}%`,
+        `%${qMulti || qRaw}%`,
         `%${qRaw}%`,
         `%${qRaw}%`
       );
     }
   }
 
-  if (options.category && options.category.trim()) {
-    conditions.push('category = ?');
-    params.push(options.category.trim());
+  const targetCat = (options.discipline || options.category || '').trim();
+  if (targetCat) {
+    conditions.push('(discipline = ? OR category = ?)');
+    params.push(targetCat, targetCat);
   }
 
   if (options.subcategory && options.subcategory.trim()) {
     conditions.push('subcategory = ?');
     params.push(options.subcategory.trim());
+  }
+
+  if (options.termScope && options.termScope !== 'all') {
+    conditions.push('term_scope = ?');
+    params.push(options.termScope);
   }
 
   if (options.partOfSpeech && options.partOfSpeech.trim()) {
@@ -790,7 +1391,7 @@ export function queryTerms(options: GetTermsOptions = {}) {
   const selectStmt = db.prepare(`
     SELECT * FROM terms
     ${whereClause}
-    ORDER BY ${orderCol} ${orderDir}
+    ORDER BY CASE WHEN term_scope = 'specialized' THEN 0 ELSE 1 END, ${orderCol} ${orderDir}
     LIMIT ? OFFSET ?
   `);
 
@@ -806,123 +1407,380 @@ export function queryTerms(options: GetTermsOptions = {}) {
   };
 }
 
-/**
- * Fast ranked autocomplete search across English, Standard Arabic, Transliteration, and Egyptian Arabic.
- */
-export function suggestTerms(query: string, limit = 10): { suggestions: TermEntry[]; totalMatches: number } {
-  const db = getDatabase();
-  const q = query.trim().toLowerCase();
-  const qTr = normalizeTransliteration(query);
-  const qNorm = normalizeArabic(query);
-  if (!q && !qNorm && !qTr) {
-    return { suggestions: [], totalMatches: 0 };
+function splitSegments(value: string | undefined): string[] {
+  if (!value) return [];
+  return value
+    .split(/[/,;؛،|]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function hasExactMatchForTerm(
+  term: TermEntry,
+  qRaw: string,
+  qArNorm: string,
+  qTrNorm: string,
+  qMultiNorm: string,
+  language: SearchLanguageScope
+): boolean {
+  const enLower = term.english_term.trim().toLowerCase();
+  const enSegments = splitSegments(enLower);
+  const enMeanings = (term.english_meanings || []).map((m) => m.trim().toLowerCase());
+  const arNormMain = normalizeArabic(term.arabic_term);
+  const arSegments = splitSegments(term.arabic_term).map(normalizeArabic);
+  const arSyn = (term.synonyms_ar || []).map(normalizeArabic);
+  const trSegments = splitSegments(term.transliteration).map(normalizeTransliteration);
+  const egArSegments = splitSegments(term.egyptian_arabic).map(normalizeArabic);
+  const egTrSegments = splitSegments(term.egyptian_transliteration).map(normalizeTransliteration);
+  const frEq = normalizeMultilingual(term.multilingual_equivalents?.fr || '');
+  const esEq = normalizeMultilingual(term.multilingual_equivalents?.es || '');
+
+  if (language === 'en' || language === 'all') {
+    if (
+      qRaw &&
+      (enLower === qRaw || enSegments.includes(qRaw) || enMeanings.includes(qRaw))
+    ) {
+      return true;
+    }
   }
 
-  const maxItems = Math.max(1, Math.min(25, limit));
-  const hasAr = qNorm.length > 0;
+  if ((language === 'ar' || language === 'all') && qArNorm) {
+    if (arNormMain === qArNorm || arSegments.includes(qArNorm) || arSyn.includes(qArNorm)) {
+      return true;
+    }
+  }
 
-  let rows: any[] = [];
-  let totalMatches = 0;
+  if ((language === 'egyptian' || language === 'all') && (qArNorm || qTrNorm)) {
+    if (qArNorm && egArSegments.includes(qArNorm)) return true;
+    if (qTrNorm && egTrSegments.includes(qTrNorm)) return true;
+  }
 
-  if (hasAr) {
-    const countRow = db
-      .prepare(
-        `SELECT COUNT(*) as c FROM terms WHERE
-          arabic_normalized LIKE ? OR
-          LOWER(COALESCE(egyptian_arabic, '')) LIKE ? OR
-          LOWER(english_term) LIKE ? OR
-          COALESCE(transliteration_normalized, '') LIKE ?`
-      )
-      .get(`%${qNorm}%`, `%${q}%`, `%${q}%`, `%${qTr || q}%`) as { c: number };
-    totalMatches = countRow.c;
+  if ((language === 'fr' || language === 'all') && qMultiNorm) {
+    if (frEq && (frEq === qMultiNorm || splitSegments(frEq).includes(qMultiNorm))) return true;
+  }
 
-    rows = db
-      .prepare(
-        `SELECT *,
-          CASE
-            WHEN arabic_normalized = ? THEN 100
-            WHEN arabic_normalized LIKE ? THEN 85
-            WHEN COALESCE(egyptian_arabic, '') LIKE ? THEN 75
-            WHEN arabic_normalized LIKE ? THEN 60
-            ELSE 40
-          END as match_rank
-        FROM terms
-        WHERE
-          arabic_normalized LIKE ? OR
-          LOWER(COALESCE(egyptian_arabic, '')) LIKE ? OR
-          LOWER(english_term) LIKE ? OR
-          COALESCE(transliteration_normalized, '') LIKE ?
-        ORDER BY match_rank DESC, LENGTH(arabic_term) ASC
-        LIMIT ?`
-      )
-      .all(
-        qNorm,
-        `${qNorm}%`,
-        `%${q}%`,
-        `%${qNorm}%`,
-        `%${qNorm}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${qTr || q}%`,
-        maxItems
+  if ((language === 'es' || language === 'all') && qMultiNorm) {
+    if (esEq && (esEq === qMultiNorm || splitSegments(esEq).includes(qMultiNorm))) return true;
+  }
+
+  if (language === 'all' && qTrNorm && trSegments.includes(qTrNorm)) {
+    return true;
+  }
+
+  return false;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scoreRelatedTerm(
+  term: TermEntry,
+  qRaw: string,
+  qArNorm: string,
+  qTrNorm: string,
+  qMultiNorm: string,
+  language: SearchLanguageScope
+): number {
+  let score = 0;
+  const enLower = term.english_term.trim().toLowerCase();
+  const arNormMain = normalizeArabic(term.arabic_term);
+  const trNorm = normalizeTransliteration(term.transliteration);
+  const egArNorm = normalizeArabic(term.egyptian_arabic || '');
+  const egTrNorm = normalizeTransliteration(term.egyptian_transliteration || '');
+  const frNorm = normalizeMultilingual(term.multilingual_equivalents?.fr || '');
+  const esNorm = normalizeMultilingual(term.multilingual_equivalents?.es || '');
+  const synEn = (term.synonyms_en || []).join(' ').toLowerCase();
+  const synAr = normalizeArabic((term.synonyms_ar || []).join(' '));
+  const defEn = (term.definition_en || '').toLowerCase();
+  const defAr = normalizeArabic(term.definition_ar || '');
+
+  const wordRegex = qRaw.length >= 2 ? new RegExp(`\\b${escapeRegExp(qRaw)}\\b`, 'i') : null;
+
+  if (language === 'en' || language === 'all') {
+    if (qRaw && enLower.startsWith(qRaw)) score = Math.max(score, 90);
+    else if (wordRegex && wordRegex.test(enLower)) score = Math.max(score, 86);
+    else if (qRaw && enLower.includes(qRaw)) score = Math.max(score, 80); // e.g., "woman" -> "Businesswoman"
+    else if (qRaw && synEn.includes(qRaw)) score = Math.max(score, 68);
+    else if (qRaw && (term.english_meanings || []).join(' ').toLowerCase().includes(qRaw)) {
+      score = Math.max(score, 66);
+    } else if (wordRegex && wordRegex.test(defEn)) score = Math.max(score, 45);
+    else if (qRaw && defEn.includes(qRaw)) score = Math.max(score, 32);
+  }
+
+  if ((language === 'ar' || language === 'all') && qArNorm) {
+    if (arNormMain.startsWith(qArNorm)) score = Math.max(score, 90);
+    else if (arNormMain.includes(qArNorm)) score = Math.max(score, 82);
+    else if (synAr.includes(qArNorm)) score = Math.max(score, 68);
+    else if (defAr.includes(qArNorm)) score = Math.max(score, 38);
+  }
+
+  if ((language === 'egyptian' || language === 'all') && (qArNorm || qTrNorm)) {
+    if (qArNorm && egArNorm.includes(qArNorm)) score = Math.max(score, 76);
+    if (qTrNorm && egTrNorm.includes(qTrNorm)) score = Math.max(score, 72);
+  }
+
+  if ((language === 'fr' || language === 'all') && qMultiNorm) {
+    if (frNorm.startsWith(qMultiNorm)) score = Math.max(score, 88);
+    else if (frNorm.includes(qMultiNorm)) score = Math.max(score, 74);
+  }
+
+  if ((language === 'es' || language === 'all') && qMultiNorm) {
+    if (esNorm.startsWith(qMultiNorm)) score = Math.max(score, 88);
+    else if (esNorm.includes(qMultiNorm)) score = Math.max(score, 74);
+  }
+
+  if (language === 'all' && qTrNorm) {
+    if (trNorm.startsWith(qTrNorm)) score = Math.max(score, 78);
+    else if (trNorm.includes(qTrNorm)) score = Math.max(score, 64);
+  }
+
+  if (score > 0 && term.term_scope === 'specialized') {
+    score += 5;
+  }
+
+  return score;
+}
+
+function boundedLevenshtein(a: string, b: string, maxDist = 3): number {
+  if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+  const dp: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    let rowMin = dp[0];
+    for (let j = 1; j <= b.length; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+      if (dp[j] < rowMin) rowMin = dp[j];
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+  }
+  return dp[b.length];
+}
+
+/**
+ * 3-Tier Intelligent Multilingual Search Engine:
+ * - Strictly separates Exact Matches, Related Terms, and Suggested Terminology.
+ * - Never labels a compound or partial substring match (e.g. "woman" -> "Businesswoman") as an exact translation.
+ */
+export function searchTerminologyTiered(options: {
+  query: string;
+  category?: string;
+  discipline?: string;
+  subcategory?: string;
+  language?: SearchLanguageScope;
+  termScope?: TermScope | 'all';
+  limit?: number;
+}): TieredSearchResult {
+  const db = getDatabase();
+  const rawQuery = (options.query || '').trim();
+  const language: SearchLanguageScope = options.language || 'all';
+  const maxPerTier = Math.max(1, Math.min(60, options.limit || 24));
+
+  if (!rawQuery) {
+    return {
+      query: '',
+      language,
+      noExactMatch: false,
+      exactMatches: [],
+      relatedTerms: [],
+      suggestedTerms: [],
+      totalRelated: 0,
+    };
+  }
+
+  const qRaw = rawQuery.toLowerCase();
+  const qArNorm = normalizeArabic(rawQuery);
+  const qTrNorm = normalizeTransliteration(rawQuery);
+  const qMultiNorm = normalizeMultilingual(rawQuery);
+
+  const filterConds: string[] = [];
+  const filterParams: any[] = [];
+  const targetCat = (options.discipline || options.category || '').trim();
+  if (targetCat) {
+    filterConds.push('(discipline = ? OR category = ?)');
+    filterParams.push(targetCat, targetCat);
+  }
+  if (options.subcategory && options.subcategory.trim()) {
+    filterConds.push('subcategory = ?');
+    filterParams.push(options.subcategory.trim());
+  }
+  if (options.termScope && options.termScope !== 'all') {
+    filterConds.push('term_scope = ?');
+    filterParams.push(options.termScope);
+  }
+
+  // Broad SQL pre-filter so we inspect candidates fast without scanning unrelated rows unnecessarily
+  const likeConds: string[] = [];
+  const likeParams: any[] = [];
+
+  if (qRaw.length >= 1) {
+    if (language === 'en' || language === 'all') {
+      likeConds.push(
+        "LOWER(english_term) LIKE ? OR LOWER(COALESCE(english_meanings, '')) LIKE ? OR LOWER(COALESCE(synonyms_en, '')) LIKE ? OR LOWER(definition_en) LIKE ?"
       );
-  } else {
-    const trSearch = qTr || q;
-    const countRow = db
-      .prepare(
-        `SELECT COUNT(*) as c FROM terms WHERE
-          LOWER(english_term) LIKE ? OR
-          LOWER(COALESCE(english_meanings, '')) LIKE ? OR
-          LOWER(transliteration) LIKE ? OR
-          COALESCE(transliteration_normalized, '') LIKE ? OR
-          LOWER(COALESCE(egyptian_transliteration, '')) LIKE ?`
-      )
-      .get(`%${q}%`, `%${q}%`, `%${q}%`, `%${trSearch}%`, `%${q}%`) as { c: number };
-    totalMatches = countRow.c;
-
-    rows = db
-      .prepare(
-        `SELECT *,
-          CASE
-            WHEN LOWER(english_term) = ? THEN 100
-            WHEN LOWER(english_term) LIKE ? THEN 90
-            WHEN COALESCE(transliteration_normalized, '') = ? THEN 88
-            WHEN COALESCE(transliteration_normalized, '') LIKE ? THEN 82
-            WHEN LOWER(transliteration) LIKE ? THEN 78
-            WHEN LOWER(COALESCE(egyptian_transliteration, '')) LIKE ? THEN 75
-            WHEN LOWER(english_term) LIKE ? THEN 65
-            ELSE 45
-          END as match_rank
-        FROM terms
-        WHERE
-          LOWER(english_term) LIKE ? OR
-          LOWER(COALESCE(english_meanings, '')) LIKE ? OR
-          LOWER(transliteration) LIKE ? OR
-          COALESCE(transliteration_normalized, '') LIKE ? OR
-          LOWER(COALESCE(egyptian_transliteration, '')) LIKE ?
-        ORDER BY match_rank DESC, LENGTH(english_term) ASC
-        LIMIT ?`
-      )
-      .all(
-        q,
-        `${q}%`,
-        trSearch,
-        `${trSearch}%`,
-        `${q}%`,
-        `${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${q}%`,
-        `%${trSearch}%`,
-        `%${q}%`,
-        maxItems
+      likeParams.push(`%${qRaw}%`, `%${qRaw}%`, `%${qRaw}%`, `%${qRaw}%`);
+    }
+    if ((language === 'ar' || language === 'all') && qArNorm) {
+      likeConds.push(
+        "arabic_normalized LIKE ? OR LOWER(COALESCE(synonyms_ar, '')) LIKE ? OR LOWER(definition_ar) LIKE ?"
       );
+      likeParams.push(`%${qArNorm}%`, `%${qRaw}%`, `%${qRaw}%`);
+    }
+    if ((language === 'egyptian' || language === 'all') && (qArNorm || qTrNorm || qRaw)) {
+      likeConds.push(
+        "LOWER(COALESCE(egyptian_arabic, '')) LIKE ? OR LOWER(COALESCE(egyptian_transliteration, '')) LIKE ?"
+      );
+      likeParams.push(`%${qRaw}%`, `%${qTrNorm || qRaw}%`);
+    }
+    if (language === 'fr' || language === 'es' || language === 'all') {
+      likeConds.push("COALESCE(multilingual_normalized, '') LIKE ?");
+      likeParams.push(`%${qMultiNorm || qRaw}%`);
+    }
+    if (language === 'all' && qTrNorm) {
+      likeConds.push("COALESCE(transliteration_normalized, '') LIKE ?");
+      likeParams.push(`%${qTrNorm}%`);
+    }
+  }
+
+  const baseWhere = [
+    ...filterConds,
+    likeConds.length > 0 ? `(${likeConds.join(' OR ')})` : '1=1',
+  ].join(' AND ');
+
+  const candidateRows = db
+    .prepare(`SELECT * FROM terms WHERE ${baseWhere} LIMIT 300`)
+    .all(...filterParams, ...likeParams);
+
+  const exactMatches: TermEntry[] = [];
+  const scoredRelated: Array<{ term: TermEntry; score: number }> = [];
+  const matchedIds = new Set<string>();
+
+  for (const row of candidateRows) {
+    const term = parseDbRow(row);
+    if (hasExactMatchForTerm(term, qRaw, qArNorm, qTrNorm, qMultiNorm, language)) {
+      exactMatches.push(term);
+      matchedIds.add(term.id);
+    } else {
+      const s = scoreRelatedTerm(term, qRaw, qArNorm, qTrNorm, qMultiNorm, language);
+      if (s > 0) {
+        scoredRelated.push({ term, score: s });
+        matchedIds.add(term.id);
+      }
+    }
+  }
+
+  exactMatches.sort((a, b) => {
+    const scopeDiff = (a.term_scope === 'specialized' ? 0 : 1) - (b.term_scope === 'specialized' ? 0 : 1);
+    if (scopeDiff !== 0) return scopeDiff;
+    return a.english_term.length - b.english_term.length;
+  });
+
+  scoredRelated.sort((a, b) => b.score - a.score || a.term.english_term.length - b.term.english_term.length);
+  const relatedTerms = scoredRelated.slice(0, maxPerTier).map((x) => x.term);
+
+  // Add same-discipline / same-subcategory academic terms when exact match exists and related list is sparse
+  const suggestedTerms: TermEntry[] = [];
+  const suggestedIds = new Set<string>(matchedIds);
+
+  if (exactMatches.length > 0 && relatedTerms.length < 4) {
+    const primary = exactMatches[0];
+    const domainRows = db
+      .prepare(
+        `SELECT * FROM terms
+         WHERE (discipline = ? OR category = ?)
+         ORDER BY CASE WHEN subcategory = ? THEN 0 ELSE 1 END,
+                  CASE WHEN term_scope = 'specialized' THEN 0 ELSE 1 END,
+                  english_term ASC
+         LIMIT 12`
+      )
+      .all(primary.discipline || primary.category, primary.category, primary.subcategory || '');
+
+    for (const r of domainRows) {
+      const t = parseDbRow(r);
+      if (!suggestedIds.has(t.id) && suggestedTerms.length < 6) {
+        suggestedIds.add(t.id);
+        suggestedTerms.push(t);
+      }
+    }
+  } else if (exactMatches.length === 0 && qRaw.length >= 3) {
+    // Orthographic / prefix fuzzy suggestions (avoiding arbitrary noise on gibberish)
+    const prefix3 = qArNorm.length >= 3 ? qArNorm.slice(0, 3) : (qMultiNorm || qRaw).slice(0, 3);
+    const fuzzyFilterWhere = filterConds.length > 0 ? `AND ${filterConds.join(' AND ')}` : '';
+    const fuzzyCandidates = qArNorm.length >= 3
+      ? db
+          .prepare(
+            `SELECT * FROM terms
+             WHERE arabic_normalized LIKE ? ${fuzzyFilterWhere}
+             ORDER BY CASE WHEN term_scope = 'specialized' THEN 0 ELSE 1 END
+             LIMIT 120`
+          )
+          .all(`%${prefix3}%`, ...filterParams)
+      : db
+          .prepare(
+            `SELECT * FROM terms
+             WHERE (LOWER(english_term) LIKE ? OR COALESCE(multilingual_normalized, '') LIKE ? OR COALESCE(transliteration_normalized, '') LIKE ?) ${fuzzyFilterWhere}
+             ORDER BY CASE WHEN term_scope = 'specialized' THEN 0 ELSE 1 END
+             LIMIT 120`
+          )
+          .all(`${prefix3}%`, `%${prefix3}%`, `${prefix3}%`, ...filterParams);
+
+    const rankedSuggestions: Array<{ term: TermEntry; dist: number }> = [];
+    for (const r of fuzzyCandidates) {
+      const t = parseDbRow(r);
+      if (suggestedIds.has(t.id)) continue;
+      if (qArNorm.length >= 3) {
+        const dist = boundedLevenshtein(qArNorm, normalizeArabic(t.arabic_term), 3);
+        if (dist <= 3) rankedSuggestions.push({ term: t, dist });
+      } else {
+        const target =
+          language === 'fr'
+            ? normalizeMultilingual(t.multilingual_equivalents?.fr || t.english_term)
+            : language === 'es'
+            ? normalizeMultilingual(t.multilingual_equivalents?.es || t.english_term)
+            : t.english_term.toLowerCase();
+        const dist = boundedLevenshtein(qRaw, target, 3);
+        const samePrefix = target.startsWith(prefix3);
+        if (dist <= 3 || samePrefix) {
+          rankedSuggestions.push({ term: t, dist: samePrefix ? Math.min(dist, 2) : dist });
+        }
+      }
+    }
+    rankedSuggestions.sort(
+      (a, b) =>
+        a.dist - b.dist ||
+        (a.term.term_scope === 'specialized' ? 0 : 1) - (b.term.term_scope === 'specialized' ? 0 : 1)
+    );
+    for (const item of rankedSuggestions.slice(0, 6)) {
+      suggestedIds.add(item.term.id);
+      suggestedTerms.push(item.term);
+    }
   }
 
   return {
-    suggestions: rows.map(parseDbRow),
-    totalMatches,
+    query: rawQuery,
+    language,
+    noExactMatch: exactMatches.length === 0,
+    exactMatches: exactMatches.slice(0, maxPerTier),
+    relatedTerms,
+    suggestedTerms,
+    totalRelated: scoredRelated.length,
+  };
+}
+
+/**
+ * Legacy fast ranked autocomplete helper (also uses tiered prioritization so exact matches lead).
+ */
+export function suggestTerms(query: string, limit = 10): { suggestions: TermEntry[]; totalMatches: number } {
+  const tiered = searchTerminologyTiered({ query, limit });
+  const combined = [...tiered.exactMatches, ...tiered.relatedTerms, ...tiered.suggestedTerms];
+  const maxItems = Math.max(1, Math.min(25, limit));
+  return {
+    suggestions: combined.slice(0, maxItems),
+    totalMatches: tiered.exactMatches.length + tiered.totalRelated,
   };
 }
 
@@ -934,14 +1792,18 @@ export function getTermById(id: string): TermEntry | null {
 
 export function getRelatedTerms(term: TermEntry, limit = 6): TermEntry[] {
   const db = getDatabase();
+  const targetDisc = term.discipline || term.category;
   const rows = db
     .prepare(
       `SELECT * FROM terms
-       WHERE id != ? AND category = ?
-       ORDER BY CASE WHEN subcategory = ? THEN 0 ELSE 1 END, RANDOM()
+       WHERE id != ? AND (discipline = ? OR category = ?)
+       ORDER BY
+         CASE WHEN term_scope = ? THEN 0 ELSE 1 END,
+         CASE WHEN subcategory = ? THEN 0 ELSE 1 END,
+         RANDOM()
        LIMIT ?`
     )
-    .all(term.id, term.category, term.subcategory || '', limit);
+    .all(term.id, targetDisc, term.category, term.term_scope || 'specialized', term.subcategory || '', limit);
   return rows.map(parseDbRow);
 }
 
@@ -959,34 +1821,46 @@ export function findDuplicates(englishTerm: string, arabicTerm: string): TermEnt
 export function insertTerm(entry: Partial<TermEntry>): TermEntry {
   const db = getDatabase();
   const id = entry.id || `term-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-  const rawCat = entry.category as CategoryName;
-  const category: CategoryName = VALID_CATEGORIES.includes(rawCat) ? rawCat : 'Work and Money';
+  const rawCat = String(entry.category || entry.discipline || 'Economics and Business').trim();
+  const category: CategoryName = isValidCategoryOrDiscipline(rawCat)
+    ? rawCat
+    : 'Economics and Business';
   const subcategory = (entry.subcategory || 'General').trim() || 'General';
   const englishTerm = (entry.english_term || 'Untitled Term').trim();
   const slug = entry.slug || slugifyTerm(category, englishTerm);
   const arabicTerm = (entry.arabic_term || '').trim();
   const arabicNormalized = computeNormalizedArabic({ ...entry, category, arabic_term: arabicTerm });
   const translitNormalized = computeNormalizedTransliteration(entry);
+  const multiNormalized = computeNormalizedMultilingual(entry.multilingual_equivalents);
+  const inferred = inferDisciplineAndScope(
+    category,
+    subcategory,
+    entry.discipline,
+    entry.term_scope
+  );
+  const reviewStatus: ReviewStatus = entry.review_status || 'needs_review';
+  const verifiedAt =
+    entry.verified_at || (reviewStatus === 'approved' ? new Date().toISOString().slice(0, 10) : null);
 
   const stmt = db.prepare(`
     INSERT INTO terms (
-      id, slug, category, subcategory, english_term, english_meanings,
+      id, slug, category, discipline, subcategory, term_scope, english_term, english_meanings,
       arabic_term, arabic_normalized, transliteration, transliteration_normalized,
-      egyptian_arabic, egyptian_transliteration,
+      egyptian_arabic, egyptian_transliteration, multilingual_equivalents, multilingual_normalized,
       plural, plural_transliteration, verb_form,
-      part_of_speech, definition_en, definition_ar, example_en, example_ar,
+      part_of_speech, definition_en, definition_ar, detailed_explanation, example_en, example_ar,
       synonyms_en, synonyms_ar, idioms,
       literal_translation, natural_standard_arabic, natural_egyptian_arabic, linguistic_context,
-      usage_notes, source_notes, review_status, is_ai_generated, is_term_of_day, updated_at
+      usage_notes, source_notes, source_reference, verified_at, review_status, is_ai_generated, is_term_of_day, updated_at
     ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?,
-      ?, ?,
-      ?, ?, ?,
-      ?, ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, CURRENT_TIMESTAMP
+      ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP
     )
   `);
 
@@ -994,7 +1868,9 @@ export function insertTerm(entry: Partial<TermEntry>): TermEntry {
     id,
     slug,
     category,
+    inferred.discipline,
     subcategory,
+    inferred.term_scope,
     englishTerm,
     JSON.stringify(entry.english_meanings || []),
     arabicTerm,
@@ -1003,12 +1879,15 @@ export function insertTerm(entry: Partial<TermEntry>): TermEntry {
     translitNormalized,
     entry.egyptian_arabic || null,
     entry.egyptian_transliteration || null,
+    entry.multilingual_equivalents ? JSON.stringify(entry.multilingual_equivalents) : null,
+    multiNormalized || null,
     entry.plural || null,
     entry.plural_transliteration || null,
     entry.verb_form ? JSON.stringify(entry.verb_form) : null,
     entry.part_of_speech || 'noun',
     entry.definition_en || '',
     entry.definition_ar || '',
+    entry.detailed_explanation || null,
     entry.example_en || '',
     entry.example_ar || '',
     JSON.stringify(entry.synonyms_en || []),
@@ -1020,7 +1899,9 @@ export function insertTerm(entry: Partial<TermEntry>): TermEntry {
     entry.linguistic_context || null,
     entry.usage_notes || '',
     entry.source_notes || null,
-    entry.review_status || 'needs_review',
+    entry.source_reference || null,
+    verifiedAt,
+    reviewStatus,
     entry.is_ai_generated ? 1 : 0,
     entry.is_term_of_day ? 1 : 0
   );
@@ -1039,23 +1920,47 @@ export function updateTerm(
 
   const englishTerm =
     updates.english_term !== undefined ? updates.english_term.trim() : existing.english_term;
-  const rawCat = updates.category as CategoryName | undefined;
+  const rawCat = updates.category ? String(updates.category).trim() : undefined;
   const category: CategoryName =
-    rawCat && VALID_CATEGORIES.includes(rawCat) ? rawCat : existing.category;
+    rawCat && isValidCategoryOrDiscipline(rawCat) ? rawCat : existing.category;
   const subcategory =
     updates.subcategory !== undefined ? updates.subcategory.trim() : existing.subcategory;
+  const discipline =
+    updates.discipline !== undefined
+      ? updates.discipline.trim() || category
+      : existing.discipline || category;
+  const termScope: TermScope =
+    updates.term_scope !== undefined
+      ? updates.term_scope
+      : existing.term_scope || 'general';
   const arabicTerm =
     updates.arabic_term !== undefined ? updates.arabic_term.trim() : existing.arabic_term;
+
+  const mergedMulti =
+    updates.multilingual_equivalents !== undefined
+      ? updates.multilingual_equivalents
+      : existing.multilingual_equivalents;
 
   const mergedForIndex: Partial<TermEntry> = {
     ...existing,
     ...updates,
     arabic_term: arabicTerm,
     category,
+    discipline,
     subcategory,
+    multilingual_equivalents: mergedMulti,
   };
   const arabicNormalized = computeNormalizedArabic(mergedForIndex);
   const translitNormalized = computeNormalizedTransliteration(mergedForIndex);
+  const multiNormalized = computeNormalizedMultilingual(mergedMulti);
+
+  const nextStatus = updates.review_status ?? existing.review_status;
+  const nextVerifiedAt =
+    updates.verified_at !== undefined
+      ? updates.verified_at || null
+      : nextStatus === 'approved' && !existing.verified_at
+      ? new Date().toISOString().slice(0, 10)
+      : existing.verified_at || null;
 
   db.exec('BEGIN IMMEDIATE;');
   try {
@@ -1064,7 +1969,9 @@ export function updateTerm(
     const stmt = db.prepare(`
       UPDATE terms SET
         category = ?,
+        discipline = ?,
         subcategory = ?,
+        term_scope = ?,
         english_term = ?,
         english_meanings = ?,
         arabic_term = ?,
@@ -1073,12 +1980,15 @@ export function updateTerm(
         transliteration_normalized = ?,
         egyptian_arabic = ?,
         egyptian_transliteration = ?,
+        multilingual_equivalents = ?,
+        multilingual_normalized = ?,
         plural = ?,
         plural_transliteration = ?,
         verb_form = ?,
         part_of_speech = ?,
         definition_en = ?,
         definition_ar = ?,
+        detailed_explanation = ?,
         example_en = ?,
         example_ar = ?,
         synonyms_en = ?,
@@ -1090,6 +2000,8 @@ export function updateTerm(
         linguistic_context = ?,
         usage_notes = ?,
         source_notes = ?,
+        source_reference = ?,
+        verified_at = ?,
         review_status = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
@@ -1097,7 +2009,9 @@ export function updateTerm(
 
     stmt.run(
       category,
+      discipline,
       subcategory,
+      termScope,
       englishTerm,
       JSON.stringify(updates.english_meanings ?? existing.english_meanings ?? []),
       arabicTerm,
@@ -1112,6 +2026,8 @@ export function updateTerm(
       updates.egyptian_transliteration !== undefined
         ? updates.egyptian_transliteration || null
         : existing.egyptian_transliteration || null,
+      mergedMulti ? JSON.stringify(mergedMulti) : null,
+      multiNormalized || null,
       updates.plural !== undefined ? updates.plural || null : existing.plural || null,
       updates.plural_transliteration !== undefined
         ? updates.plural_transliteration || null
@@ -1126,6 +2042,9 @@ export function updateTerm(
       updates.part_of_speech ?? existing.part_of_speech,
       updates.definition_en ?? existing.definition_en,
       updates.definition_ar ?? existing.definition_ar,
+      updates.detailed_explanation !== undefined
+        ? updates.detailed_explanation || null
+        : existing.detailed_explanation || null,
       updates.example_en ?? existing.example_en,
       updates.example_ar ?? existing.example_ar,
       JSON.stringify(updates.synonyms_en ?? existing.synonyms_en ?? []),
@@ -1147,7 +2066,11 @@ export function updateTerm(
       updates.source_notes !== undefined
         ? updates.source_notes || null
         : existing.source_notes || null,
-      updates.review_status ?? existing.review_status,
+      updates.source_reference !== undefined
+        ? updates.source_reference || null
+        : existing.source_reference || null,
+      nextVerifiedAt,
+      nextStatus,
       existing.id
     );
 
@@ -1197,19 +2120,23 @@ export function rollbackTermRevision(termId: string, revisionId: number): TermEn
     termId,
     {
       category: snapshot.category,
+      discipline: snapshot.discipline,
       subcategory: snapshot.subcategory,
+      term_scope: snapshot.term_scope,
       english_term: snapshot.english_term,
       english_meanings: snapshot.english_meanings,
       arabic_term: snapshot.arabic_term,
       transliteration: snapshot.transliteration,
       egyptian_arabic: snapshot.egyptian_arabic,
       egyptian_transliteration: snapshot.egyptian_transliteration,
+      multilingual_equivalents: snapshot.multilingual_equivalents,
       plural: snapshot.plural,
       plural_transliteration: snapshot.plural_transliteration,
       verb_form: snapshot.verb_form,
       part_of_speech: snapshot.part_of_speech,
       definition_en: snapshot.definition_en,
       definition_ar: snapshot.definition_ar,
+      detailed_explanation: snapshot.detailed_explanation,
       example_en: snapshot.example_en,
       example_ar: snapshot.example_ar,
       synonyms_en: snapshot.synonyms_en,
@@ -1221,6 +2148,8 @@ export function rollbackTermRevision(termId: string, revisionId: number): TermEn
       linguistic_context: snapshot.linguistic_context,
       usage_notes: snapshot.usage_notes,
       source_notes: snapshot.source_notes,
+      source_reference: snapshot.source_reference,
+      verified_at: snapshot.verified_at,
       review_status: snapshot.review_status,
     },
     `Rollback to revision #${revisionId}`
@@ -1326,6 +2255,9 @@ export function getDatabaseStats() {
   const flaggedRow = db
     .prepare("SELECT COUNT(*) as c FROM terms WHERE review_status = 'flagged'")
     .get() as { c: number };
+  const specializedRow = db
+    .prepare("SELECT COUNT(*) as c FROM terms WHERE term_scope = 'specialized'")
+    .get() as { c: number };
 
   const egyptianRow = db
     .prepare("SELECT COUNT(*) as c FROM terms WHERE egyptian_arabic IS NOT NULL AND egyptian_arabic != ''")
@@ -1345,12 +2277,21 @@ export function getDatabaseStats() {
     categoryCounts[row.category] = row.count;
   }
 
+  const discRows = db
+    .prepare("SELECT COALESCE(discipline, category) as disc, COUNT(*) as count FROM terms WHERE term_scope = 'specialized' GROUP BY COALESCE(discipline, category)")
+    .all() as Array<{ disc: string; count: number }>;
+  const disciplineCounts: Record<string, number> = {};
+  for (const row of discRows) {
+    disciplineCounts[row.disc] = row.count;
+  }
+
   const subcatRows = db
     .prepare('SELECT category, subcategory, COUNT(*) as count FROM terms GROUP BY category, subcategory')
     .all() as Array<{ category: string; subcategory: string; count: number }>;
 
   return {
     totalTerms: totalRow.total,
+    specializedCount: specializedRow.c,
     approvedCount: approvedRow.c,
     needsReviewCount: needsReviewRow.c,
     flaggedCount: flaggedRow.c,
@@ -1358,6 +2299,7 @@ export function getDatabaseStats() {
     hasPluralCount: pluralRow.c,
     hasVerbFormCount: verbFormRow.c,
     categoryCounts,
+    disciplineCounts,
     categoryBreakdown: categoryCounts,
     subcategories: subcatRows,
   };
@@ -1368,10 +2310,10 @@ export function exportDatabase(format: 'json' | 'csv' = 'json', category?: strin
   let query = 'SELECT * FROM terms';
   const params: any[] = [];
   if (category) {
-    query += ' WHERE category = ?';
-    params.push(category);
+    query += ' WHERE discipline = ? OR category = ?';
+    params.push(category, category);
   }
-  query += ' ORDER BY category ASC, subcategory ASC, english_term ASC';
+  query += ' ORDER BY discipline ASC, category ASC, subcategory ASC, english_term ASC';
 
   const rows = db.prepare(query).all(...params).map(parseDbRow);
 
@@ -1382,20 +2324,26 @@ export function exportDatabase(format: 'json' | 'csv' = 'json', category?: strin
   const headers = [
     'id',
     'category',
+    'discipline',
     'subcategory',
+    'term_scope',
     'english_term',
     'arabic_term',
     'transliteration',
+    'french_equivalent',
+    'spanish_equivalent',
     'egyptian_arabic',
     'egyptian_transliteration',
     'plural',
     'part_of_speech',
     'definition_en',
     'definition_ar',
+    'detailed_explanation',
     'example_en',
     'example_ar',
     'usage_notes',
-    'source_notes',
+    'source_reference',
+    'verified_at',
     'review_status',
   ];
 
@@ -1411,20 +2359,26 @@ export function exportDatabase(format: 'json' | 'csv' = 'json', category?: strin
       [
         escapeCsv(t.id),
         escapeCsv(t.category),
+        escapeCsv(t.discipline || t.category),
         escapeCsv(t.subcategory),
+        escapeCsv(t.term_scope || 'general'),
         escapeCsv(t.english_term),
         escapeCsv(t.arabic_term),
         escapeCsv(t.transliteration),
+        escapeCsv(t.multilingual_equivalents?.fr || ''),
+        escapeCsv(t.multilingual_equivalents?.es || ''),
         escapeCsv(t.egyptian_arabic || ''),
         escapeCsv(t.egyptian_transliteration || ''),
         escapeCsv(t.plural || ''),
         escapeCsv(t.part_of_speech),
         escapeCsv(t.definition_en),
         escapeCsv(t.definition_ar),
+        escapeCsv(t.detailed_explanation || ''),
         escapeCsv(t.example_en),
         escapeCsv(t.example_ar),
         escapeCsv(t.usage_notes),
-        escapeCsv(t.source_notes || ''),
+        escapeCsv(t.source_reference || ''),
+        escapeCsv(t.verified_at || ''),
         escapeCsv(t.review_status),
       ].join(',')
     );

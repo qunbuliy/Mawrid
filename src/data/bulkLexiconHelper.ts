@@ -17,7 +17,7 @@ export type CompactLexiconRow = readonly [
   egyptianTr?: string,
 ];
 
-const ARABIC_CATEGORY_LABELS: Record<CategoryName, string> = {
+const ARABIC_CATEGORY_LABELS: Record<string, string> = {
   'City and Transportation': 'الْمَدِينَةُ وَالْمُوَاصَلَاتُ',
   'Basic Verbs': 'الْأَفْعَالُ الْأَسَاسِيَّةُ',
   Clothing: 'الْمَلَابِسُ وَالْأَزْيَاءُ',
@@ -34,7 +34,7 @@ export function buildCompactTerms(
   prefix: string,
   rows: readonly CompactLexiconRow[]
 ): TermEntry[] {
-  const catAr = ARABIC_CATEGORY_LABELS[category];
+  const catAr = ARABIC_CATEGORY_LABELS[category] || String(category);
 
   return rows.map((row, idx) => {
     const [

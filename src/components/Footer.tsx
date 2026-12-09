@@ -6,6 +6,7 @@ interface FooterProps {
   personalGlossaryCount: number;
   onNavigateHome: () => void;
   onNavigateGlossary: () => void;
+  onNavigateCategories: () => void;
   onNavigateReadingTutor: () => void;
   onOpenPersonalGlossary: () => void;
   onOpenStudyList: () => void;
@@ -17,6 +18,7 @@ export function Footer({
   personalGlossaryCount,
   onNavigateHome,
   onNavigateGlossary,
+  onNavigateCategories,
   onNavigateReadingTutor,
   onOpenPersonalGlossary,
   onOpenStudyList,
@@ -51,6 +53,13 @@ export function Footer({
               className="hover:text-[#1769AA] dark:hover:text-[#38BDF8]"
             >
               {t.navBrowse}
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateCategories}
+              className="hover:text-[#1769AA] dark:hover:text-[#38BDF8]"
+            >
+              {t.navDisciplines}
             </button>
             <button
               type="button"

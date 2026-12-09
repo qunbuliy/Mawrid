@@ -3,6 +3,7 @@ import { MessageSquare } from 'lucide-react';
 import { AdminPage } from './components/AdminPage.tsx';
 import { AiTutorPanel } from './components/AiTutorPanel.tsx';
 import { ArabicReadingTutorView } from './components/ArabicReadingTutorView.tsx';
+import { CategoryPage } from './components/CategoryPage.tsx';
 import { Footer } from './components/Footer.tsx';
 import { GlossaryPage } from './components/GlossaryPage.tsx';
 import { Header } from './components/Header.tsx';
@@ -10,17 +11,21 @@ import { LandingPage } from './components/LandingPage.tsx';
 import { PersonalGlossaryDrawer } from './components/PersonalGlossaryDrawer.tsx';
 import { StudyListDrawer } from './components/StudyListDrawer.tsx';
 import { TermDetailPage } from './components/TermDetailPage.tsx';
+import { SPECIALIZED_DISCIPLINES, SPECIALIZED_SEED_TERMS } from './data/disciplinesData.ts';
 import { STARTER_TERMS } from './data/glossaryData.ts';
 import { UI_STRINGS } from './data/i18n.ts';
 import { ALL_SOURCE_EXPANDED_TERMS } from './data/sourceVocabulary.ts';
 import { usePersistentState } from './hooks/usePersistentState.ts';
 import { useSpeechAudio } from './hooks/useSpeechAudio.ts';
-import { fetchAllTerms, generateTermWithAi } from './services/api.ts';
+import { fetchAllTerms, fetchCategories, generateTermWithAi } from './services/api.ts';
 import {
   CategoryName,
+  CategoryRecord,
   InterfaceLang,
   PersonalGlossaryEntry,
+  SearchLanguageScope,
   TermEntry,
+  TermScope,
 } from './types/glossary.ts';
 import { normalizeArabic, normalizeTransliteration } from './utils/arabic.ts';
 import {
@@ -56,9 +61,11 @@ export default function App() {
   const t = UI_STRINGS[lang];
 
   const [dbTerms, setDbTerms] = useState<TermEntry[]>(() => [
+    ...SPECIALIZED_SEED_TERMS,
     ...STARTER_TERMS,
     ...ALL_SOURCE_EXPANDED_TERMS,
   ]);
+  const [categories, setCategories] = useState<CategoryRecord[]>(SPECIALIZED_DISCIPLINES);
   const [loadingDb, setLoadingDb] = useState(false);
 
   const [savedIds, setSavedIds] = usePersistentState<string[]>(STUDY_LIST_KEY, []);
@@ -71,12 +78,19 @@ export default function App() {
   // Route & glossary query state
   const [currentView, setCurrentView] = useState<AppRouteView>(initialRoute.view);
   const [selectedTermId, setSelectedTermId] = useState<string | null>(initialRoute.termId);
+  const [categorySlug, setCategorySlug] = useState<string | null>(initialRoute.categorySlug);
   const [query, setQuery] = useState(initialRoute.glossaryState.q || '');
   const [activeCategory, setActiveCategory] = useState<CategoryName | ''>(
-    initialRoute.glossaryState.category || ''
+    initialRoute.glossaryState.category || initialRoute.glossaryState.discipline || ''
   );
   const [activeSubcategory, setActiveSubcategory] = useState<string>(
     initialRoute.glossaryState.subcategory || ''
+  );
+  const [languageScope, setLanguageScope] = useState<SearchLanguageScope>(
+    initialRoute.glossaryState.language || 'all'
+  );
+  const [termScope, setTermScope] = useState<TermScope | 'all'>(
+    initialRoute.glossaryState.termScope || 'all'
   );
   const [attributeFilter, setAttributeFilter] = useState<AttributeFilter>(
     initialRoute.glossaryState.filter || 'all'
@@ -103,30 +117,45 @@ export default function App() {
 
   function navigateToView(
     view: AppRouteView,
-    options?: { term?: TermEntry; glossaryState?: GlossaryQueryState }
+    options?: { term?: TermEntry; categorySlug?: string; glossaryState?: GlossaryQueryState }
   ) {
     setCurrentView(view);
     if (view === 'term-detail' && options?.term) {
       setSelectedTermId(options.term.id);
+      setCategorySlug(null);
       pushRoute('term-detail', { termId: options.term.slug || options.term.id });
+    } else if (view === 'categories') {
+      setSelectedTermId(null);
+      setCategorySlug(null);
+      pushRoute('categories');
+    } else if (view === 'category' && options?.categorySlug) {
+      setSelectedTermId(null);
+      setCategorySlug(options.categorySlug);
+      pushRoute('category', { categorySlug: options.categorySlug });
     } else if (view === 'glossary') {
       setSelectedTermId(null);
+      setCategorySlug(null);
       const nextGs: GlossaryQueryState = options?.glossaryState ?? {
         q: query,
         category: activeCategory,
         subcategory: activeSubcategory,
+        language: languageScope,
+        termScope,
         filter: attributeFilter,
         page,
       };
       pushRoute('glossary', { glossaryState: nextGs });
     } else if (view === 'reading-tutor') {
       setSelectedTermId(null);
+      setCategorySlug(null);
       pushRoute('reading-tutor');
     } else if (view === 'admin') {
       setSelectedTermId(null);
+      setCategorySlug(null);
       pushRoute('admin');
     } else {
       setSelectedTermId(null);
+      setCategorySlug(null);
       pushRoute('landing');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -137,10 +166,13 @@ export default function App() {
       const parsed = parseCurrentRoute();
       setCurrentView(parsed.view);
       setSelectedTermId(parsed.termId);
+      setCategorySlug(parsed.categorySlug);
       if (parsed.view === 'glossary') {
         setQuery(parsed.glossaryState.q || '');
-        setActiveCategory(parsed.glossaryState.category || '');
+        setActiveCategory(parsed.glossaryState.category || parsed.glossaryState.discipline || '');
         setActiveSubcategory(parsed.glossaryState.subcategory || '');
+        setLanguageScope(parsed.glossaryState.language || 'all');
+        setTermScope(parsed.glossaryState.termScope || 'all');
         setAttributeFilter(parsed.glossaryState.filter || 'all');
         setPage(parsed.glossaryState.page || 1);
       }
@@ -156,9 +188,15 @@ export default function App() {
   async function loadDatabaseTerms() {
     setLoadingDb(true);
     try {
-      const data = await fetchAllTerms(10000);
-      if (Array.isArray(data.terms) && data.terms.length > 0) {
-        setDbTerms(data.terms);
+      const [termsRes, catsRes] = await Promise.all([
+        fetchAllTerms(10000),
+        fetchCategories(true).catch(() => ({ categories: [] as CategoryRecord[] })),
+      ]);
+      if (Array.isArray(termsRes.terms) && termsRes.terms.length > 0) {
+        setDbTerms(termsRes.terms);
+      }
+      if (Array.isArray(catsRes.categories) && catsRes.categories.length > 0) {
+        setCategories(catsRes.categories);
       }
     } catch {
       // Keep starter dataset if backend unavailable
@@ -225,8 +263,15 @@ export default function App() {
     const qAr = normalizeArabic(query);
 
     return allTerms.filter((item) => {
-      if (activeCategory && item.category !== activeCategory) return false;
+      if (activeCategory && item.discipline !== activeCategory && item.category !== activeCategory) {
+        return false;
+      }
       if (activeSubcategory && item.subcategory !== activeSubcategory) return false;
+      if (termScope !== 'all' && (item.term_scope || 'general') !== termScope) return false;
+
+      if (languageScope === 'egyptian' && !item.egyptian_arabic) return false;
+      if (languageScope === 'fr' && !item.multilingual_equivalents?.fr) return false;
+      if (languageScope === 'es' && !item.multilingual_equivalents?.es) return false;
 
       if (attributeFilter === 'egyptian' && !item.egyptian_arabic) return false;
       if (attributeFilter === 'plural' && !item.plural) return false;
@@ -236,9 +281,25 @@ export default function App() {
       if (!q) return true;
       const trNorm = normalizeTransliteration(item.transliteration);
       const egTrNorm = normalizeTransliteration(item.egyptian_transliteration || '');
+      const frMatch = Boolean(item.multilingual_equivalents?.fr?.toLowerCase().includes(q));
+      const esMatch = Boolean(item.multilingual_equivalents?.es?.toLowerCase().includes(q));
+
+      if (languageScope === 'fr') return frMatch;
+      if (languageScope === 'es') return esMatch;
+      if (languageScope === 'egyptian') {
+        return (
+          Boolean(item.egyptian_arabic && item.egyptian_arabic.includes(q)) ||
+          (qAr.length > 0 && Boolean(item.egyptian_arabic && normalizeArabic(item.egyptian_arabic).includes(qAr))) ||
+          Boolean(item.egyptian_transliteration && item.egyptian_transliteration.toLowerCase().includes(q)) ||
+          (qTr.length > 0 && egTrNorm.includes(qTr))
+        );
+      }
+
       return (
         item.english_term.toLowerCase().includes(q) ||
         (item.english_meanings || []).some((m) => m.toLowerCase().includes(q)) ||
+        frMatch ||
+        esMatch ||
         item.transliteration.toLowerCase().includes(q) ||
         (qTr.length > 0 && (trNorm.includes(qTr) || egTrNorm.includes(qTr))) ||
         (item.egyptian_transliteration &&
@@ -253,7 +314,7 @@ export default function App() {
             (item.egyptian_arabic && normalizeArabic(item.egyptian_arabic).includes(qAr))))
       );
     });
-  }, [allTerms, query, activeCategory, activeSubcategory, attributeFilter]);
+  }, [allTerms, query, activeCategory, activeSubcategory, languageScope, termScope, attributeFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredTerms.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -284,16 +345,31 @@ export default function App() {
     navigateToView('term-detail', { term });
   }
 
-  function handleOpenCategory(cat: CategoryName | '') {
-    setActiveCategory(cat);
+  function handleSelectCategorySlug(slug: string) {
+    setGenerateError(null);
+    navigateToView('category', { categorySlug: slug });
+  }
+
+  function handleOpenDiscipline(disciplineName: string) {
+    const matched = categories.find(
+      (c) =>
+        c.name_en.toLowerCase() === disciplineName.toLowerCase() ||
+        c.slug.toLowerCase() === disciplineName.toLowerCase()
+    );
+    if (matched) {
+      handleSelectCategorySlug(matched.slug);
+      return;
+    }
+    setActiveCategory(disciplineName as CategoryName);
     setActiveSubcategory('');
     setPage(1);
-    setGenerateError(null);
     navigateToView('glossary', {
       glossaryState: {
-        q: query,
-        category: cat,
+        q: '',
+        category: disciplineName as CategoryName,
         subcategory: '',
+        language: languageScope,
+        termScope,
         filter: attributeFilter,
         page: 1,
       },
@@ -309,6 +385,8 @@ export default function App() {
         q: searchQuery,
         category: activeCategory,
         subcategory: activeSubcategory,
+        language: languageScope,
+        termScope,
         filter: attributeFilter,
         page: 1,
       },
@@ -417,6 +495,7 @@ export default function App() {
         onCloseMobileMenu={() => setMobileMenuOpen(false)}
         onNavigateHome={() => navigateToView('landing')}
         onNavigateGlossary={() => navigateToView('glossary')}
+        onNavigateCategories={() => navigateToView('categories')}
         onNavigateReadingTutor={() => navigateToView('reading-tutor')}
         onOpenPersonalGlossary={() => setPersonalGlossaryOpen(true)}
         onOpenStudyList={() => setStudyOpen(true)}
@@ -431,6 +510,21 @@ export default function App() {
             personalGlossaryCount={personalGlossary.length}
             onSaveToPersonalGlossary={handleSaveToPersonalGlossary}
           />
+        ) : currentView === 'categories' || currentView === 'category' ? (
+          <CategoryPage
+            t={t}
+            lang={lang}
+            categorySlug={currentView === 'category' ? categorySlug : null}
+            categories={categories}
+            savedIds={savedIds}
+            speakingId={speakingId}
+            onSelectCategorySlug={handleSelectCategorySlug}
+            onBackHome={() => navigateToView('landing')}
+            onNavigateCategories={() => navigateToView('categories')}
+            onToggleSave={handleToggleSave}
+            onSpeak={speak}
+            onInspectTerm={handleInspectTerm}
+          />
         ) : currentView === 'term-detail' && selectedTermId ? (
           <TermDetailPage
             termId={selectedTermId}
@@ -444,6 +538,7 @@ export default function App() {
               query.trim() || activeCategory || activeSubcategory || attributeFilter !== 'all'
             )}
             onBack={handleBackFromDetail}
+            onOpenDiscipline={handleOpenDiscipline}
             onSelectRelated={handleInspectTerm}
             onToggleSave={handleToggleSave}
             onSpeak={speak}
@@ -452,11 +547,14 @@ export default function App() {
           <GlossaryPage
             t={t}
             allTerms={allTerms}
+            categories={categories}
             filteredTerms={filteredTerms}
             paginatedTerms={paginatedTerms}
             query={query}
             activeCategory={activeCategory}
             activeSubcategory={activeSubcategory}
+            languageScope={languageScope}
+            termScope={termScope}
             attributeFilter={attributeFilter}
             currentPage={currentPage}
             totalPages={totalPages}
@@ -473,6 +571,8 @@ export default function App() {
                   q: nextQ,
                   category: activeCategory,
                   subcategory: activeSubcategory,
+                  language: languageScope,
+                  termScope,
                   filter: attributeFilter,
                   page: 1,
                 },
@@ -488,6 +588,8 @@ export default function App() {
                 q: query,
                 category: nextCat,
                 subcategory: '',
+                language: languageScope,
+                termScope,
                 filter: attributeFilter,
                 page: 1,
               });
@@ -499,6 +601,34 @@ export default function App() {
                 q: query,
                 category: activeCategory,
                 subcategory: sub,
+                language: languageScope,
+                termScope,
+                filter: attributeFilter,
+                page: 1,
+              });
+            }}
+            onSetLanguageScope={(nextLangScope) => {
+              setLanguageScope(nextLangScope);
+              setPage(1);
+              syncGlossaryUrl({
+                q: query,
+                category: activeCategory,
+                subcategory: activeSubcategory,
+                language: nextLangScope,
+                termScope,
+                filter: attributeFilter,
+                page: 1,
+              });
+            }}
+            onSetTermScope={(nextScope) => {
+              setTermScope(nextScope);
+              setPage(1);
+              syncGlossaryUrl({
+                q: query,
+                category: activeCategory,
+                subcategory: activeSubcategory,
+                language: languageScope,
+                termScope: nextScope,
                 filter: attributeFilter,
                 page: 1,
               });
@@ -510,6 +640,8 @@ export default function App() {
                 q: query,
                 category: activeCategory,
                 subcategory: activeSubcategory,
+                language: languageScope,
+                termScope,
                 filter: f,
                 page: 1,
               });
@@ -520,6 +652,8 @@ export default function App() {
                 q: query,
                 category: activeCategory,
                 subcategory: activeSubcategory,
+                language: languageScope,
+                termScope,
                 filter: attributeFilter,
                 page: nextP,
               });
@@ -535,6 +669,7 @@ export default function App() {
             lang={lang}
             query={query}
             allTerms={allTerms}
+            categories={categories}
             termOfDay={termOfDay}
             recentTerms={recentTerms}
             savedIds={savedIds}
@@ -544,11 +679,10 @@ export default function App() {
             onQueryChange={(nextQ) => setQuery(nextQ)}
             onSelectTerm={handleInspectTerm}
             onSubmitSearch={handleSubmitSearch}
-            onSelectCategory={(cat) => handleOpenCategory(cat)}
+            onSelectCategorySlug={handleSelectCategorySlug}
+            onNavigateCategories={() => navigateToView('categories')}
             onBrowseAll={() => navigateToView('glossary')}
             onOpenReadingTutor={() => navigateToView('reading-tutor')}
-            onOpenAiTutor={() => setTutorOpen(true)}
-            onOpenStudyList={() => setStudyOpen(true)}
             onGenerateWithAi={(q) => void handleGenerateTerm(q)}
             onToggleSave={handleToggleSave}
             onSpeak={speak}
@@ -562,6 +696,7 @@ export default function App() {
         personalGlossaryCount={personalGlossary.length}
         onNavigateHome={() => navigateToView('landing')}
         onNavigateGlossary={() => navigateToView('glossary')}
+        onNavigateCategories={() => navigateToView('categories')}
         onNavigateReadingTutor={() => navigateToView('reading-tutor')}
         onOpenPersonalGlossary={() => setPersonalGlossaryOpen(true)}
         onOpenStudyList={() => setStudyOpen(true)}

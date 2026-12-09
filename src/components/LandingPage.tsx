@@ -3,41 +3,25 @@ import {
   Bookmark,
   BookmarkCheck,
   BookOpen,
-  Briefcase,
-  Car,
-  Cpu,
-  MessageSquare,
-  Scale,
-  Shield,
-  Shirt,
+  CheckCircle2,
+  Globe,
+  Layers,
   Sparkles,
   Square,
-  Trophy,
   Volume2,
-  Zap,
 } from 'lucide-react';
-import { CATEGORY_LIST } from '../data/glossaryData.ts';
+import { SPECIALIZED_DISCIPLINES, SPECIALIZED_SEED_TERMS } from '../data/disciplinesData.ts';
 import { UIStrings } from '../data/i18n.ts';
-import { CategoryName, InterfaceLang, TermEntry } from '../types/glossary.ts';
+import { CategoryRecord, InterfaceLang, TermEntry } from '../types/glossary.ts';
+import { getDisciplineIcon } from '../utils/icons.ts';
 import { SearchOverlayBar } from './SearchOverlayBar.tsx';
-
-const CATEGORY_ICONS: Record<CategoryName, typeof Trophy> = {
-  'City and Transportation': Car,
-  'Basic Verbs': Zap,
-  Clothing: Shirt,
-  'Crime and Punishment': Scale,
-  Religion: BookOpen,
-  'Sports and Hobbies': Trophy,
-  Technology: Cpu,
-  War: Shield,
-  'Work and Money': Briefcase,
-};
 
 interface LandingPageProps {
   t: UIStrings;
   lang: InterfaceLang;
   query: string;
   allTerms: TermEntry[];
+  categories: CategoryRecord[];
   termOfDay: TermEntry | undefined;
   recentTerms: TermEntry[];
   savedIds: string[];
@@ -47,22 +31,34 @@ interface LandingPageProps {
   onQueryChange: (q: string) => void;
   onSelectTerm: (term: TermEntry) => void;
   onSubmitSearch: (q: string) => void;
-  onSelectCategory: (cat: CategoryName) => void;
+  onSelectCategorySlug: (slug: string) => void;
+  onNavigateCategories: () => void;
   onBrowseAll: () => void;
   onOpenReadingTutor: () => void;
-  onOpenAiTutor: () => void;
-  onOpenStudyList: () => void;
   onGenerateWithAi: (q: string) => void;
   onToggleSave: (term: TermEntry) => void;
   onSpeak: (text: string, id: string) => void;
   onClearRecent: () => void;
 }
 
+const FEATURED_TERM_IDS = new Set([
+  'spec-med-1',
+  'spec-hlth-1',
+  'spec-tech-1',
+  'spec-law-1',
+  'spec-eco-1',
+  'spec-pol-1',
+  'spec-edu-1',
+  'spec-eng-1',
+  'spec-isl-1',
+]);
+
 export function LandingPage({
   t,
   lang,
   query,
   allTerms,
+  categories,
   termOfDay,
   recentTerms,
   savedIds,
@@ -72,19 +68,26 @@ export function LandingPage({
   onQueryChange,
   onSelectTerm,
   onSubmitSearch,
-  onSelectCategory,
+  onSelectCategorySlug,
+  onNavigateCategories,
   onBrowseAll,
   onOpenReadingTutor,
-  onOpenAiTutor,
-  onOpenStudyList,
   onGenerateWithAi,
   onToggleSave,
   onSpeak,
   onClearRecent,
 }: LandingPageProps) {
+  const displayCategories = categories.length > 0 ? categories : SPECIALIZED_DISCIPLINES;
+
+  const popularSpecializedTerms = (() => {
+    const fromDb = allTerms.filter((item) => FEATURED_TERM_IDS.has(item.id));
+    if (fromDb.length >= 6) return fromDb.slice(0, 6);
+    return SPECIALIZED_SEED_TERMS.filter((item) => FEATURED_TERM_IDS.has(item.id)).slice(0, 6);
+  })();
+
   return (
     <div>
-      {/* Focused Hero with Prominent Central Search Bar */}
+      {/* Academic Hero with Prominent Central Search */}
       <section className="border-b border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 py-12 sm:py-16">
           <div className="max-w-3xl space-y-5">
@@ -98,7 +101,7 @@ export function LandingPage({
               {t.heroSubtitle}
             </p>
 
-            {/* Central Autocomplete Search */}
+            {/* Central Search Bar */}
             <div className="pt-3 space-y-2.5">
               <SearchOverlayBar
                 query={query}
@@ -112,8 +115,8 @@ export function LandingPage({
                 onGenerateWithAi={onGenerateWithAi}
               />
               <p className="text-xs text-[#526377] dark:text-[#94A3B8]">
-                Try searching for{' '}
-                {['subway', 'كَتَبَ', 'kobri', 'hospital'].map((sample, idx) => (
+                Example terminology queries:{' '}
+                {['Epidemiology', 'التشفير', 'Thermodynamique', 'Fiscal policy'].map((sample, idx) => (
                   <span key={sample}>
                     {idx > 0 && ' · '}
                     <button
@@ -128,15 +131,15 @@ export function LandingPage({
               </p>
             </div>
 
-            {/* Direct Navigation to Educational Features */}
+            {/* Clean Primary Navigation CTAs */}
             <div className="pt-2 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={onOpenReadingTutor}
-                className="h-10 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                onClick={onNavigateCategories}
+                className="h-10 px-4 rounded-xl bg-[#1769AA] hover:bg-[#123B5D] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
               >
-                <Sparkles className="w-4 h-4" />
-                <span>AI Arabic Reading Tutor</span>
+                <Layers className="w-4 h-4" />
+                <span>{t.navDisciplines}</span>
               </button>
               <button
                 type="button"
@@ -145,6 +148,14 @@ export function LandingPage({
               >
                 <BookOpen className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
                 <span>{t.navBrowse}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenReadingTutor}
+                className="h-10 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>{t.navReader}</span>
               </button>
             </div>
 
@@ -160,44 +171,78 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* Vocabulary Categories (Clean educational focus without distracting counters) */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
+      {/* Brief Academic Value Strip */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-10 pb-2">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="rounded-xl p-5 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] space-y-1.5">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#123B5D] dark:text-white">
+              <Layers className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+              <span>{t.whyMawridPoint1Title}</span>
+            </div>
+            <p className="text-xs sm:text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
+              {t.whyMawridPoint1Desc}
+            </p>
+          </div>
+          <div className="rounded-xl p-5 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] space-y-1.5">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#123B5D] dark:text-white">
+              <Globe className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+              <span>{t.whyMawridPoint2Title}</span>
+            </div>
+            <p className="text-xs sm:text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
+              {t.whyMawridPoint2Desc}
+            </p>
+          </div>
+          <div className="rounded-xl p-5 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] space-y-1.5">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#123B5D] dark:text-white">
+              <CheckCircle2 className="w-4 h-4 text-[#16A34A] dark:text-[#4ADE80]" />
+              <span>{t.whyMawridPoint3Title}</span>
+            </div>
+            <p className="text-xs sm:text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
+              {t.whyMawridPoint3Desc}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Featured Terminology Categories (10 Academic Disciplines) */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-6">
           <div>
             <h2 className="text-2xl font-bold tracking-tight text-[#123B5D] dark:text-white">
               {t.categoriesHeading}
             </h2>
             <p className="text-sm text-[#526377] dark:text-[#94A3B8] mt-1">
-              Choose a domain to browse curated English, Standard Arabic, transliteration, and Egyptian expressions.
+              Explore subject-classified terminology across specialised fields of scholarship and practice.
             </p>
           </div>
           <button
             type="button"
-            onClick={onBrowseAll}
+            onClick={onNavigateCategories}
             className="text-sm font-semibold text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1 self-start sm:self-auto shrink-0"
           >
-            <span>Open full glossary</span>
+            <span>{t.viewAllDisciplines}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-          {CATEGORY_LIST.map((cat) => {
-            const Icon = CATEGORY_ICONS[cat.name] || BookOpen;
-            const catLabel =
+          {displayCategories.map((cat) => {
+            const Icon = getDisciplineIcon(cat.icon);
+            const catTitle =
               lang === 'ar'
                 ? cat.name_ar
-                : lang === 'fr'
+                : lang === 'fr' && cat.name_fr
                 ? cat.name_fr
-                : lang === 'es'
+                : lang === 'es' && cat.name_es
                 ? cat.name_es
-                : cat.name;
+                : cat.name_en;
+            const catDesc = lang === 'ar' ? cat.description_ar : cat.description_en;
 
             return (
               <button
-                key={cat.name}
+                key={cat.id}
                 type="button"
-                onClick={() => onSelectCategory(cat.name)}
+                onClick={() => onSelectCategorySlug(cat.slug)}
                 className="group rounded-xl p-5 text-start transition-all duration-150 hover:-translate-y-0.5 flex flex-col justify-between gap-4 w-full bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] hover:border-[#1769AA] dark:hover:border-[#38BDF8]"
               >
                 <div className="flex items-start justify-between gap-3 w-full">
@@ -205,7 +250,7 @@ export function LandingPage({
                     <Icon className="w-5 h-5" />
                   </div>
                   <span
-                    className="font-arabic text-lg font-semibold text-[#1769AA] dark:text-[#38BDF8]"
+                    className="font-arabic text-base font-semibold text-[#1769AA] dark:text-[#38BDF8] text-end"
                     dir="rtl"
                   >
                     {cat.name_ar}
@@ -214,15 +259,15 @@ export function LandingPage({
 
                 <div>
                   <h3 className="text-base font-semibold text-[#123B5D] dark:text-white group-hover:text-[#1769AA] dark:group-hover:text-[#38BDF8] transition-colors">
-                    {catLabel}
+                    {catTitle}
                   </h3>
                   <p className="mt-1 text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed line-clamp-2">
-                    {cat.description[lang]}
+                    {catDesc}
                   </p>
                 </div>
 
                 <div className="pt-3 border-t border-[#D6E4F0] dark:border-[#233852] flex items-center justify-between text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8] w-full">
-                  <span>Explore vocabulary</span>
+                  <span>Explore discipline</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </div>
               </button>
@@ -231,78 +276,72 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* Featured Learning Features */}
+      {/* Popular Specialised Terminology */}
       <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-10">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <div className="rounded-xl p-5 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] flex flex-col justify-between gap-4">
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF4FF] dark:bg-[#1A2B40] text-[#1769AA] dark:text-[#38BDF8] flex items-center justify-center">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <h3 className="text-base font-bold text-[#123B5D] dark:text-white">
-                AI Arabic Reading Companion
-              </h3>
-              <p className="text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
-                Read classical & modern texts or upload Arabic PDFs and scanned pages with English grammar breakdowns and pronunciation coaching.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenReadingTutor}
-              className="text-xs font-semibold text-[#16A34A] dark:text-[#4ADE80] hover:underline inline-flex items-center gap-1 self-start"
-            >
-              <span>Open Reading Tutor</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
+          <div>
+            <h2 className="text-xl font-bold tracking-tight text-[#123B5D] dark:text-white">
+              {t.popularTermsHeading}
+            </h2>
+            <p className="text-sm text-[#526377] dark:text-[#94A3B8] mt-1">
+              Verified cross-lingual academic concepts with definitions, usage examples, and citations.
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={onBrowseAll}
+            className="text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1 self-start sm:self-auto"
+          >
+            <span>{t.navBrowse}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
-          <div className="rounded-xl p-5 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] flex flex-col justify-between gap-4">
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF4FF] dark:bg-[#1A2B40] text-[#1769AA] dark:text-[#38BDF8] flex items-center justify-center">
-                <MessageSquare className="w-4 h-4" />
-              </div>
-              <h3 className="text-base font-bold text-[#123B5D] dark:text-white">
-                Standard vs. Egyptian Comparison
-              </h3>
-              <p className="text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
-                Understand where formal Standard Arabic (Fusha) diverges from everyday Egyptian speech, with roots, plurals, and verb patterns.
-              </p>
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {popularSpecializedTerms.map((term) => (
             <button
+              key={term.id}
               type="button"
-              onClick={onOpenAiTutor}
-              className="text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1 self-start"
+              onClick={() => onSelectTerm(term)}
+              className="group rounded-xl p-5 text-start bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] hover:border-[#1769AA] dark:hover:border-[#38BDF8] transition-all hover:-translate-y-0.5 flex flex-col justify-between gap-3"
             >
-              <span>Ask the Study Tutor</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="rounded-xl p-5 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] flex flex-col justify-between gap-4">
-            <div className="space-y-2">
-              <div className="w-9 h-9 rounded-lg bg-[#EAF4FF] dark:bg-[#1A2B40] text-[#1769AA] dark:text-[#38BDF8] flex items-center justify-center">
-                <Bookmark className="w-4 h-4" />
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-[#526377] dark:text-[#94A3B8]">
+                  {term.discipline || term.category} · {term.subcategory}
+                </div>
+                <p
+                  className="font-arabic text-2xl font-bold text-[#1769AA] dark:text-[#38BDF8] leading-snug"
+                  dir="rtl"
+                >
+                  {term.arabic_term}
+                </p>
+                <h3 className="text-base font-bold text-[#123B5D] dark:text-white group-hover:text-[#1769AA] dark:group-hover:text-[#38BDF8] transition-colors">
+                  {term.english_term}
+                </h3>
+                {term.multilingual_equivalents && (
+                  <p className="text-xs text-[#526377] dark:text-[#94A3B8]" dir="ltr">
+                    {[
+                      term.multilingual_equivalents.fr ? `FR: ${term.multilingual_equivalents.fr}` : '',
+                      term.multilingual_equivalents.es ? `ES: ${term.multilingual_equivalents.es}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                )}
+                <p className="text-xs sm:text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed line-clamp-2 pt-1">
+                  {term.definition_en}
+                </p>
               </div>
-              <h3 className="text-base font-bold text-[#123B5D] dark:text-white">
-                Personal Study Collection
-              </h3>
-              <p className="text-sm text-[#435568] dark:text-[#CBD5E1] leading-relaxed">
-                Bookmark difficult vocabulary as you study, listen to Arabic pronunciation aloud, and build your personal review list.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onOpenStudyList}
-              className="text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1 self-start"
-            >
-              <span>View Study List</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                <span>{t.inspectDetails}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </span>
             </button>
-          </div>
+          ))}
         </div>
       </section>
 
-      {/* Featured Word of the Day Spotlight */}
+      {/* Featured Term of the Day Spotlight */}
       {termOfDay && (
         <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
           <div className="rounded-2xl p-6 sm:p-8 bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852]">
@@ -312,7 +351,7 @@ export function LandingPage({
                 <span>{t.totdLabel}</span>
               </div>
               <div className="text-xs font-medium text-[#526377] dark:text-[#94A3B8]">
-                {termOfDay.category} · {termOfDay.subcategory || 'General'} ·{' '}
+                {termOfDay.discipline || termOfDay.category} · {termOfDay.subcategory || 'General'} ·{' '}
                 {termOfDay.part_of_speech}
               </div>
             </div>
@@ -337,18 +376,6 @@ export function LandingPage({
                     {termOfDay.transliteration}
                   </p>
                 </button>
-
-                {termOfDay.egyptian_arabic && (
-                  <p className="text-xs text-[#1769AA] dark:text-[#38BDF8] font-medium">
-                    Egyptian:{' '}
-                    <span className="font-arabic font-bold" dir="rtl">
-                      {termOfDay.egyptian_arabic}
-                    </span>{' '}
-                    {termOfDay.egyptian_transliteration
-                      ? `(${termOfDay.egyptian_transliteration})`
-                      : ''}
-                  </p>
-                )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-2">
                   <button
@@ -428,7 +455,7 @@ export function LandingPage({
         </section>
       )}
 
-      {/* Recently Viewed (if any) */}
+      {/* Recently Viewed */}
       {recentTerms.length > 0 && (
         <section className="max-w-6xl mx-auto px-4 sm:px-6 pb-12">
           <div className="flex items-end justify-between gap-4 mb-5">
@@ -452,7 +479,8 @@ export function LandingPage({
                 className="rounded-xl p-4 text-start bg-white dark:bg-[#132030] border border-[#D6E4F0] dark:border-[#233852] hover:border-[#1769AA] hover:-translate-y-0.5 transition-all flex flex-col gap-1"
               >
                 <span className="text-xs text-[#526377] dark:text-[#94A3B8]">
-                  {item.category} {item.subcategory ? `· ${item.subcategory}` : ''}
+                  {item.discipline || item.category}
+                  {item.subcategory ? ` · ${item.subcategory}` : ''}
                 </span>
                 <span
                   className="font-arabic text-xl font-semibold text-[#1769AA] dark:text-[#38BDF8]"

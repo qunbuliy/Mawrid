@@ -6,10 +6,13 @@ import {
   Download,
   Edit3,
   FileText,
+  FolderPlus,
   History,
   Key,
+  Layers,
   Lock,
   LogOut,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -18,22 +21,35 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { SPECIALIZED_DISCIPLINES } from '../data/disciplinesData.ts';
 import { CATEGORY_LIST } from '../data/glossaryData.ts';
 import { UIStrings } from '../data/i18n.ts';
-import { fetchTermRevisions, rollbackTerm, updateAdminTerm } from '../services/api.ts';
+import {
+  createAdminCategory,
+  deleteAdminCategory,
+  fetchCategories,
+  fetchTermRevisions,
+  rollbackTerm,
+  updateAdminCategory,
+  updateAdminTerm,
+} from '../services/api.ts';
 import {
   CategoryName,
+  CategoryRecord,
   ImportReport,
   ReviewStatus,
   TermEntry,
   TermRevision,
+  TermScope,
 } from '../types/glossary.ts';
 
 interface AdminStats {
   totalTerms: number;
+  specializedCount?: number;
   approvedCount: number;
   needsReviewCount: number;
   flaggedCount: number;
+  disciplineCounts?: Record<string, number>;
   categoryBreakdown: Record<string, number>;
 }
 
@@ -58,15 +74,30 @@ export function AdminPage({
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'stats' | 'import' | 'manage' | 'export'>('stats');
+  const [activeTab, setActiveTab] = useState<'stats' | 'categories' | 'import' | 'manage' | 'export'>('stats');
 
-  // Stats state
+  // Stats & dynamic categories state
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [loadingStats, setLoadingStats] = useState(false);
+  const [categories, setCategories] = useState<CategoryRecord[]>(SPECIALIZED_DISCIPLINES);
+  const [loadingCategories, setLoadingCategories] = useState(false);
+
+  // Category CRUD state
+  const [newCatEn, setNewCatEn] = useState('');
+  const [newCatAr, setNewCatAr] = useState('');
+  const [newCatFr, setNewCatFr] = useState('');
+  const [newCatEs, setNewCatEs] = useState('');
+  const [newCatDescEn, setNewCatDescEn] = useState('');
+  const [newCatDescAr, setNewCatDescAr] = useState('');
+  const [newCatSubs, setNewCatSubs] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [editingCat, setEditingCat] = useState<CategoryRecord | null>(null);
+  const [editCatSubsText, setEditCatSubsText] = useState('');
+  const [confirmDeleteCatId, setConfirmDeleteCatId] = useState<string | null>(null);
 
   // Import state
   const [pasteContent, setPasteContent] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<CategoryName>('City and Transportation');
+  const [selectedCategory, setSelectedCategory] = useState<CategoryName>('Technology and Artificial Intelligence');
   const [selectedSubcategory, setSelectedSubcategory] = useState('');
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
@@ -81,6 +112,26 @@ export function AdminPage({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmBulkApprove, setConfirmBulkApprove] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<'csv' | 'json' | null>(null);
+
+  // Create new term inline form state
+  const [showCreateTermForm, setShowCreateTermForm] = useState(false);
+  const [creatingTerm, setCreatingTerm] = useState(false);
+  const [newTermDraft, setNewTermDraft] = useState({
+    english_term: '',
+    arabic_term: '',
+    transliteration: '',
+    egyptian_arabic: '',
+    fr: '',
+    es: '',
+    discipline: 'Technology and Artificial Intelligence',
+    subcategory: '',
+    term_scope: 'specialized' as TermScope,
+    definition_en: '',
+    definition_ar: '',
+    detailed_explanation: '',
+    source_reference: '',
+    verified_at: new Date().toISOString().slice(0, 10),
+  });
 
   // Edit & Revision History modal state
   const [editingTerm, setEditingTerm] = useState<TermEntry | null>(null);
@@ -123,6 +174,7 @@ export function AdminPage({
         }
         if (active) {
           void fetchStats();
+          void loadAdminCategories();
           void fetchManageTerms();
         }
       } catch {
@@ -239,6 +291,190 @@ export function AdminPage({
       // ignore
     } finally {
       setLoadingStats(false);
+    }
+  }
+
+  async function loadAdminCategories() {
+    setLoadingCategories(true);
+    try {
+      const res = await fetchCategories(true);
+      if (Array.isArray(res.categories) && res.categories.length > 0) {
+        setCategories(res.categories);
+      }
+    } catch {
+      // keep fallback
+    } finally {
+      setLoadingCategories(false);
+    }
+  }
+
+  async function handleCreateCategorySubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken || savingCategory) return;
+    if (!newCatEn.trim() || !newCatAr.trim()) {
+      setActionBanner({ type: 'error', text: 'Both English and Arabic names are required.' });
+      return;
+    }
+    setSavingCategory(true);
+    try {
+      const subs = newCatSubs
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await createAdminCategory(
+        {
+          name_en: newCatEn.trim(),
+          name_ar: newCatAr.trim(),
+          name_fr: newCatFr.trim() || undefined,
+          name_es: newCatEs.trim() || undefined,
+          description_en: newCatDescEn.trim(),
+          description_ar: newCatDescAr.trim(),
+          subcategories: subs,
+        },
+        adminToken
+      );
+      setNewCatEn('');
+      setNewCatAr('');
+      setNewCatFr('');
+      setNewCatEs('');
+      setNewCatDescEn('');
+      setNewCatDescAr('');
+      setNewCatSubs('');
+      setActionBanner({
+        type: 'success',
+        text: `Added discipline "${res.category.name_en}".`,
+      });
+      await loadAdminCategories();
+      if (onDataChanged) onDataChanged();
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err.message || 'Could not create discipline.' });
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function handleSaveCategoryEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken || !editingCat || savingCategory) return;
+    setSavingCategory(true);
+    try {
+      const subs = editCatSubsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await updateAdminCategory(
+        editingCat.id,
+        {
+          name_en: editingCat.name_en,
+          name_ar: editingCat.name_ar,
+          name_fr: editingCat.name_fr,
+          name_es: editingCat.name_es,
+          description_en: editingCat.description_en,
+          description_ar: editingCat.description_ar,
+          subcategories: subs,
+        },
+        adminToken
+      );
+      setEditingCat(null);
+      setActionBanner({
+        type: 'success',
+        text: `Updated discipline "${res.category.name_en}".`,
+      });
+      await loadAdminCategories();
+      if (onDataChanged) onDataChanged();
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err.message || 'Could not update discipline.' });
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function handleDeleteCategory(id: string, name: string) {
+    if (!adminToken) return;
+    try {
+      await deleteAdminCategory(id, adminToken);
+      setConfirmDeleteCatId(null);
+      setActionBanner({ type: 'success', text: `Deleted category "${name}".` });
+      await loadAdminCategories();
+      if (onDataChanged) onDataChanged();
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err.message || 'Could not delete category.' });
+    }
+  }
+
+  async function handleCreateTermSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!adminToken || creatingTerm) return;
+    if (!newTermDraft.english_term.trim() || !newTermDraft.arabic_term.trim()) {
+      setActionBanner({ type: 'error', text: 'English term and Arabic term are required.' });
+      return;
+    }
+    setCreatingTerm(true);
+    try {
+      const res = await fetch('/api/terms', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          english_term: newTermDraft.english_term.trim(),
+          arabic_term: newTermDraft.arabic_term.trim(),
+          transliteration: newTermDraft.transliteration.trim(),
+          egyptian_arabic: newTermDraft.egyptian_arabic.trim() || undefined,
+          category: newTermDraft.discipline,
+          discipline: newTermDraft.discipline,
+          subcategory: newTermDraft.subcategory.trim(),
+          term_scope: newTermDraft.term_scope,
+          multilingual_equivalents: {
+            fr: newTermDraft.fr.trim() || undefined,
+            es: newTermDraft.es.trim() || undefined,
+          },
+          definition_en: newTermDraft.definition_en.trim(),
+          definition_ar: newTermDraft.definition_ar.trim(),
+          detailed_explanation: newTermDraft.detailed_explanation.trim() || undefined,
+          source_reference: newTermDraft.source_reference.trim() || undefined,
+          verified_at: newTermDraft.verified_at.trim() || undefined,
+          review_status: 'approved',
+        }),
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not create terminology entry.');
+      }
+      setActionBanner({
+        type: 'success',
+        text: `Added terminology entry "${data.english_term}" (${data.arabic_term}).`,
+      });
+      setNewTermDraft({
+        english_term: '',
+        arabic_term: '',
+        transliteration: '',
+        egyptian_arabic: '',
+        fr: '',
+        es: '',
+        discipline: newTermDraft.discipline,
+        subcategory: '',
+        term_scope: 'specialized',
+        definition_en: '',
+        definition_ar: '',
+        detailed_explanation: '',
+        source_reference: '',
+        verified_at: new Date().toISOString().slice(0, 10),
+      });
+      setShowCreateTermForm(false);
+      void fetchStats();
+      void loadAdminCategories();
+      void fetchManageTerms();
+      if (onDataChanged) onDataChanged();
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err.message || 'Could not add entry.' });
+    } finally {
+      setCreatingTerm(false);
     }
   }
 
@@ -362,14 +598,29 @@ export function AdminPage({
       english_term: term.english_term,
       arabic_term: term.arabic_term,
       transliteration: term.transliteration,
+      discipline: term.discipline || term.category,
+      category: term.category,
+      subcategory: term.subcategory || '',
+      term_scope: term.term_scope || 'specialized',
       egyptian_arabic: term.egyptian_arabic || '',
       egyptian_transliteration: term.egyptian_transliteration || '',
+      multilingual_equivalents: {
+        fr: term.multilingual_equivalents?.fr || '',
+        es: term.multilingual_equivalents?.es || '',
+      },
+      definition_en: term.definition_en || '',
+      definition_ar: term.definition_ar || '',
+      detailed_explanation: term.detailed_explanation || '',
+      example_en: term.example_en || '',
+      example_ar: term.example_ar || '',
       literal_translation: term.literal_translation || '',
       natural_standard_arabic: term.natural_standard_arabic || '',
       natural_egyptian_arabic: term.natural_egyptian_arabic || '',
       linguistic_context: term.linguistic_context || '',
       usage_notes: term.usage_notes || '',
       source_notes: term.source_notes || '',
+      source_reference: term.source_reference || '',
+      verified_at: term.verified_at || '',
       review_status: term.review_status,
       revision_reason: '',
     });
@@ -400,6 +651,7 @@ export function AdminPage({
         text: `Saved updates for "${updated.english_term}" (previous state backed up in revisions).`,
       });
       void fetchStats();
+      void loadAdminCategories();
       if (onDataChanged) onDataChanged();
     } catch (err: any) {
       setActionBanner({ type: 'error', text: err.message || 'Could not save changes.' });
@@ -419,14 +671,29 @@ export function AdminPage({
         english_term: res.term.english_term,
         arabic_term: res.term.arabic_term,
         transliteration: res.term.transliteration,
+        discipline: res.term.discipline || res.term.category,
+        category: res.term.category,
+        subcategory: res.term.subcategory || '',
+        term_scope: res.term.term_scope || 'specialized',
         egyptian_arabic: res.term.egyptian_arabic || '',
         egyptian_transliteration: res.term.egyptian_transliteration || '',
+        multilingual_equivalents: {
+          fr: res.term.multilingual_equivalents?.fr || '',
+          es: res.term.multilingual_equivalents?.es || '',
+        },
+        definition_en: res.term.definition_en || '',
+        definition_ar: res.term.definition_ar || '',
+        detailed_explanation: res.term.detailed_explanation || '',
+        example_en: res.term.example_en || '',
+        example_ar: res.term.example_ar || '',
         literal_translation: res.term.literal_translation || '',
         natural_standard_arabic: res.term.natural_standard_arabic || '',
         natural_egyptian_arabic: res.term.natural_egyptian_arabic || '',
         linguistic_context: res.term.linguistic_context || '',
         usage_notes: res.term.usage_notes || '',
         source_notes: res.term.source_notes || '',
+        source_reference: res.term.source_reference || '',
+        verified_at: res.term.verified_at || '',
         review_status: res.term.review_status,
         revision_reason: '',
       });
@@ -436,6 +703,7 @@ export function AdminPage({
         text: `Rolled back "${res.term.english_term}" to revision #${revisionId}.`,
       });
       void fetchStats();
+      void loadAdminCategories();
       if (onDataChanged) onDataChanged();
     } catch (err: any) {
       setActionBanner({ type: 'error', text: err.message || 'Rollback failed.' });
@@ -702,6 +970,7 @@ export function AdminPage({
               {(
                 [
                   { id: 'stats', label: t.adminTabStats },
+                  { id: 'categories', label: t.adminTabCategories },
                   { id: 'import', label: t.adminTabImport },
                   { id: 'manage', label: t.adminTabManage },
                   { id: 'export', label: t.adminTabExport },
@@ -749,6 +1018,11 @@ export function AdminPage({
                       <p className="text-2xl font-bold mt-1 tabular-nums text-[#123B5D] dark:text-white">
                         {stats ? stats.totalTerms : loadingStats ? '...' : 0}
                       </p>
+                      {stats?.specializedCount !== undefined && (
+                        <span className="text-[11px] text-[#1769AA] dark:text-[#38BDF8] mt-0.5 block tabular-nums">
+                          {stats.specializedCount} specialised terms
+                        </span>
+                      )}
                     </div>
 
                     <div className="rounded-xl p-4 bg-[#16A34A]/8 dark:bg-[#22C55E]/10 border border-[#16A34A]/25">
@@ -779,19 +1053,53 @@ export function AdminPage({
                     </div>
                   </div>
 
+                  {/* Academic & Professional Disciplines Breakdown */}
                   <div className="rounded-xl border border-[#D6E4F0] dark:border-[#233852] overflow-hidden">
                     <div className="p-4 bg-[#EAF4FF]/60 dark:bg-[#1A2B40] border-b border-[#D6E4F0] dark:border-[#233852] flex items-center justify-between">
                       <h3 className="text-sm font-bold text-[#123B5D] dark:text-white">
-                        Vocabulary Count per Discipline (9 Core)
+                        Specialised Terminology by Academic Discipline
                       </h3>
                       <button
                         type="button"
-                        onClick={() => void fetchStats()}
+                        onClick={() => {
+                          void fetchStats();
+                          void loadAdminCategories();
+                        }}
                         className="text-xs text-[#1769AA] dark:text-[#38BDF8] hover:underline inline-flex items-center gap-1"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         <span>Refresh</span>
                       </button>
+                    </div>
+                    <div className="divide-y divide-[#D6E4F0] dark:divide-[#233852]">
+                      {categories.map((cat) => {
+                        const count = stats?.disciplineCounts?.[cat.name_en] ?? cat.term_count ?? 0;
+                        return (
+                          <div
+                            key={cat.id}
+                            className="p-3.5 flex items-center justify-between text-sm hover:bg-[#F7FAFE] dark:hover:bg-[#0D1622]"
+                          >
+                            <div className="flex items-center gap-2.5 flex-wrap">
+                              <span className="font-semibold">{cat.name_en}</span>
+                              <span className="text-xs font-arabic text-[#526377] dark:text-[#94A3B8]" dir="rtl">
+                                ({cat.name_ar})
+                              </span>
+                            </div>
+                            <span className="font-mono font-semibold tabular-nums text-xs text-[#1769AA] dark:text-[#38BDF8]">
+                              {count} specialised terms
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Legacy Lexicon Source Breakdown */}
+                  <div className="rounded-xl border border-[#D6E4F0] dark:border-[#233852] overflow-hidden">
+                    <div className="p-4 bg-[#F7FAFE] dark:bg-[#0D1622] border-b border-[#D6E4F0] dark:border-[#233852]">
+                      <h3 className="text-sm font-bold text-[#123B5D] dark:text-white">
+                        Core Lexicon Collections (Preserved Source Categories)
+                      </h3>
                     </div>
                     <div className="divide-y divide-[#D6E4F0] dark:divide-[#233852]">
                       {CATEGORY_LIST.map((cat) => {
@@ -802,14 +1110,291 @@ export function AdminPage({
                             className="p-3.5 flex items-center justify-between text-sm hover:bg-[#F7FAFE] dark:hover:bg-[#0D1622]"
                           >
                             <div className="flex items-center gap-2.5">
-                              <span className="font-semibold">{cat.name}</span>
+                              <span className="font-medium">{cat.name}</span>
                               <span className="text-xs font-arabic text-[#526377] dark:text-[#94A3B8]" dir="rtl">
                                 ({cat.name_ar})
                               </span>
                             </div>
-                            <span className="font-mono font-semibold tabular-nums text-xs text-[#1769AA] dark:text-[#38BDF8]">
-                              {count} / 1,000 entries
+                            <span className="font-mono font-semibold tabular-nums text-xs text-[#526377] dark:text-[#94A3B8]">
+                              {count} entries
                             </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB: Dynamic Disciplines & Categories Management */}
+              {activeTab === 'categories' && (
+                <div className="space-y-6">
+                  <div className="rounded-xl border border-[#D6E4F0] dark:border-[#233852] p-5 bg-[#F7FAFE]/70 dark:bg-[#0D1622]/60 space-y-4">
+                    <div className="flex items-center gap-2">
+                      <FolderPlus className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+                      <h3 className="text-sm font-bold text-[#123B5D] dark:text-white">
+                        Add Academic Discipline or Subfield Category
+                      </h3>
+                    </div>
+
+                    <form onSubmit={handleCreateCategorySubmit} className="space-y-3 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <label className="font-semibold block mb-1">English Name *</label>
+                          <input
+                            type="text"
+                            required
+                            value={newCatEn}
+                            onChange={(e) => setNewCatEn(e.target.value)}
+                            placeholder="e.g. Maritime Law"
+                            className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Arabic Name *</label>
+                          <input
+                            type="text"
+                            required
+                            dir="rtl"
+                            value={newCatAr}
+                            onChange={(e) => setNewCatAr(e.target.value)}
+                            placeholder="القانون البحري"
+                            className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] font-arabic text-base"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">French Name</label>
+                          <input
+                            type="text"
+                            value={newCatFr}
+                            onChange={(e) => setNewCatFr(e.target.value)}
+                            placeholder="Droit maritime"
+                            className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Spanish Name</label>
+                          <input
+                            type="text"
+                            value={newCatEs}
+                            onChange={(e) => setNewCatEs(e.target.value)}
+                            placeholder="Derecho marítimo"
+                            className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="font-semibold block mb-1">Description (English)</label>
+                          <input
+                            type="text"
+                            value={newCatDescEn}
+                            onChange={(e) => setNewCatDescEn(e.target.value)}
+                            placeholder="Short description of discipline scope..."
+                            className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Description (Arabic)</label>
+                          <input
+                            type="text"
+                            dir="rtl"
+                            value={newCatDescAr}
+                            onChange={(e) => setNewCatDescAr(e.target.value)}
+                            placeholder="وصف مختصر للتخصص..."
+                            className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] font-arabic"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="font-semibold block mb-1">
+                          Subcategories (comma-separated)
+                        </label>
+                        <input
+                          type="text"
+                          value={newCatSubs}
+                          onChange={(e) => setNewCatSubs(e.target.value)}
+                          placeholder="e.g. Admiralty, Shipping Contracts, Marine Insurance"
+                          className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={savingCategory}
+                        className="h-9 px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{savingCategory ? 'Saving...' : 'Create Discipline'}</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  {/* Existing Disciplines List */}
+                  <div className="rounded-xl border border-[#D6E4F0] dark:border-[#233852] overflow-hidden">
+                    <div className="p-4 bg-[#EAF4FF]/60 dark:bg-[#1A2B40] border-b border-[#D6E4F0] dark:border-[#233852] flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-[#123B5D] dark:text-white flex items-center gap-2">
+                        <Layers className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+                        <span>Active Terminology Disciplines ({categories.length})</span>
+                      </h3>
+                      {loadingCategories && (
+                        <span className="text-xs text-[#526377]">Refreshing...</span>
+                      )}
+                    </div>
+
+                    <div className="divide-y divide-[#D6E4F0] dark:divide-[#233852]">
+                      {categories.map((cat) => {
+                        const isEditing = editingCat?.id === cat.id;
+                        return (
+                          <div key={cat.id} className="p-4 space-y-3 text-xs">
+                            {isEditing && editingCat ? (
+                              <form onSubmit={handleSaveCategoryEdit} className="space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                                  <input
+                                    type="text"
+                                    required
+                                    value={editingCat.name_en}
+                                    onChange={(e) =>
+                                      setEditingCat({ ...editingCat, name_en: e.target.value })
+                                    }
+                                    className="h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                                  />
+                                  <input
+                                    type="text"
+                                    required
+                                    dir="rtl"
+                                    value={editingCat.name_ar}
+                                    onChange={(e) =>
+                                      setEditingCat({ ...editingCat, name_ar: e.target.value })
+                                    }
+                                    className="h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] font-arabic text-base"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder="French name"
+                                    value={editingCat.name_fr || ''}
+                                    onChange={(e) =>
+                                      setEditingCat({ ...editingCat, name_fr: e.target.value })
+                                    }
+                                    className="h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder="Spanish name"
+                                    value={editingCat.name_es || ''}
+                                    onChange={(e) =>
+                                      setEditingCat({ ...editingCat, name_es: e.target.value })
+                                    }
+                                    className="h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  placeholder="Subcategories (comma-separated)"
+                                  value={editCatSubsText}
+                                  onChange={(e) => setEditCatSubsText(e.target.value)}
+                                  className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    disabled={savingCategory}
+                                    className="h-8 px-3 rounded-lg bg-[#16A34A] text-white font-semibold"
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCat(null)}
+                                    className="h-8 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852]"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </form>
+                            ) : (
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-bold text-[#123B5D] dark:text-white">
+                                      {cat.name_en}
+                                    </span>
+                                    <span
+                                      className="font-arabic text-base font-semibold text-[#1769AA] dark:text-[#38BDF8]"
+                                      dir="rtl"
+                                    >
+                                      {cat.name_ar}
+                                    </span>
+                                    {cat.name_fr && (
+                                      <span className="text-[#526377] dark:text-[#94A3B8]">
+                                        · FR: {cat.name_fr}
+                                      </span>
+                                    )}
+                                    {cat.name_es && (
+                                      <span className="text-[#526377] dark:text-[#94A3B8]">
+                                        · ES: {cat.name_es}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[#526377] dark:text-[#94A3B8]">
+                                    {cat.description_en || 'No description'}
+                                  </p>
+                                  <p className="text-[11px] text-[#526377] dark:text-[#94A3B8]">
+                                    Subcategories:{' '}
+                                    {cat.subcategories.length > 0
+                                      ? cat.subcategories.join(' · ')
+                                      : 'None'}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span className="font-mono text-[11px] text-[#1769AA] dark:text-[#38BDF8]">
+                                    {cat.term_count ?? 0} terms
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCat(cat);
+                                      setEditCatSubsText(cat.subcategories.join(', '));
+                                    }}
+                                    className="h-7 px-2.5 rounded-md border border-[#D6E4F0] dark:border-[#233852] text-[#1769AA] dark:text-[#38BDF8] hover:border-[#1769AA] font-medium inline-flex items-center gap-1"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+
+                                  {confirmDeleteCatId === cat.id ? (
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleDeleteCategory(cat.id, cat.name_en)}
+                                        className="h-7 px-2 rounded-md bg-rose-600 text-white font-semibold"
+                                      >
+                                        Confirm
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteCatId(null)}
+                                        className="h-7 px-2 rounded-md border border-[#D6E4F0] dark:border-[#233852]"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteCatId(cat.id)}
+                                      aria-label={`Delete ${cat.name_en}`}
+                                      className="h-7 w-7 inline-flex items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -843,11 +1428,20 @@ export function AdminPage({
                         }}
                         className="w-full h-10 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] text-sm"
                       >
-                        {CATEGORY_LIST.map((c) => (
-                          <option key={c.name} value={c.name}>
-                            {c.name} ({c.name_ar})
-                          </option>
-                        ))}
+                        <optgroup label="Specialised Academic Disciplines">
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.name_en}>
+                              {c.name_en} ({c.name_ar})
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Legacy Lexicon Collections">
+                          {CATEGORY_LIST.map((c) => (
+                            <option key={c.name} value={c.name}>
+                              {c.name} ({c.name_ar})
+                            </option>
+                          ))}
+                        </optgroup>
                       </select>
                     </div>
 
@@ -966,6 +1560,15 @@ export function AdminPage({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateTermForm((v) => !v)}
+                        className="h-9 px-3 rounded-lg border border-[#16A34A] text-[#15803D] dark:text-[#4ADE80] hover:bg-[#16A34A]/10 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{showCreateTermForm ? 'Hide New Term' : 'Add Specialised Term'}</span>
+                      </button>
+
                       <select
                         value={manageFilterStatus}
                         onChange={(e) => {
@@ -1010,6 +1613,172 @@ export function AdminPage({
                     </div>
                   </div>
 
+                  {showCreateTermForm && (
+                    <form
+                      onSubmit={handleCreateTermSubmit}
+                      className="rounded-xl border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE]/80 dark:bg-[#0D1622]/70 p-4 space-y-3 text-xs"
+                    >
+                      <h4 className="font-bold text-sm text-[#123B5D] dark:text-white">
+                        Create New Specialised Terminology Record
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div>
+                          <label className="font-semibold block mb-1">English Term *</label>
+                          <input
+                            type="text"
+                            required
+                            value={newTermDraft.english_term}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, english_term: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Arabic Term *</label>
+                          <input
+                            type="text"
+                            required
+                            dir="rtl"
+                            value={newTermDraft.arabic_term}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, arabic_term: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] font-arabic text-base"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Transliteration</label>
+                          <input
+                            type="text"
+                            value={newTermDraft.transliteration}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, transliteration: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Academic Discipline</label>
+                          <select
+                            value={newTermDraft.discipline}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, discipline: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          >
+                            {categories.map((c) => (
+                              <option key={c.id} value={c.name_en}>
+                                {c.name_en}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Subcategory</label>
+                          <input
+                            type="text"
+                            value={newTermDraft.subcategory}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, subcategory: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Terminology Scope</label>
+                          <select
+                            value={newTermDraft.term_scope}
+                            onChange={(e) =>
+                              setNewTermDraft({
+                                ...newTermDraft,
+                                term_scope: e.target.value as TermScope,
+                              })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          >
+                            <option value="specialized">Specialised Terminology</option>
+                            <option value="general">General Lexicon</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">French Equivalent</label>
+                          <input
+                            type="text"
+                            value={newTermDraft.fr}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, fr: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Spanish Equivalent</label>
+                          <input
+                            type="text"
+                            value={newTermDraft.es}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, es: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Source / Reference</label>
+                          <input
+                            type="text"
+                            value={newTermDraft.source_reference}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, source_reference: e.target.value })
+                            }
+                            className="w-full h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="font-semibold block mb-1">Definition (English)</label>
+                          <textarea
+                            rows={2}
+                            value={newTermDraft.definition_en}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, definition_en: e.target.value })
+                            }
+                            className="w-full p-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030]"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-semibold block mb-1">Definition (Arabic)</label>
+                          <textarea
+                            rows={2}
+                            dir="rtl"
+                            value={newTermDraft.definition_ar}
+                            onChange={(e) =>
+                              setNewTermDraft({ ...newTermDraft, definition_ar: e.target.value })
+                            }
+                            className="w-full p-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-white dark:bg-[#132030] font-arabic"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowCreateTermForm(false)}
+                          className="h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={creatingTerm}
+                          className="h-9 px-4 rounded-lg bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 text-white font-semibold"
+                        >
+                          {creatingTerm ? 'Saving...' : 'Save New Term'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   <div className="rounded-xl border border-[#D6E4F0] dark:border-[#233852] overflow-hidden">
                     <div className="max-h-[420px] overflow-y-auto divide-y divide-[#D6E4F0] dark:divide-[#233852]">
                       {loadingTerms ? (
@@ -1027,7 +1796,7 @@ export function AdminPage({
                             className="p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs hover:bg-[#F7FAFE] dark:hover:bg-[#0D1622]"
                           >
                             <div className="space-y-0.5 min-w-0">
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-semibold text-sm text-[#123B5D] dark:text-white">
                                   {term.english_term}
                                 </span>
@@ -1037,9 +1806,12 @@ export function AdminPage({
                                 >
                                   {term.arabic_term}
                                 </span>
+                                <span className="text-[11px] font-medium text-[#15803D] dark:text-[#4ADE80]">
+                                  [{term.term_scope === 'specialized' ? 'Specialised' : 'General'}]
+                                </span>
                               </div>
                               <div className="text-[#526377] dark:text-[#94A3B8] flex flex-wrap items-center gap-1.5">
-                                <span>{term.category}</span>
+                                <span>{term.discipline || term.category}</span>
                                 {term.subcategory && (
                                   <>
                                     <span>·</span>
@@ -1228,6 +2000,87 @@ export function AdminPage({
                   />
                 </div>
                 <div>
+                  <label className="font-semibold block mb-1">Academic Discipline</label>
+                  <select
+                    value={editDraft.discipline || editDraft.category || ''}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        discipline: e.target.value,
+                        category: e.target.value,
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  >
+                    {categories.map((c) => (
+                      <option key={c.id} value={c.name_en}>
+                        {c.name_en} ({c.name_ar})
+                      </option>
+                    ))}
+                    {CATEGORY_LIST.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Terminology Scope</label>
+                  <select
+                    value={editDraft.term_scope || 'specialized'}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, term_scope: e.target.value as TermScope })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  >
+                    <option value="specialized">Specialised Terminology</option>
+                    <option value="general">General Lexicon</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Subcategory</label>
+                  <input
+                    type="text"
+                    value={editDraft.subcategory || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, subcategory: e.target.value })}
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">French Equivalent</label>
+                  <input
+                    type="text"
+                    value={editDraft.multilingual_equivalents?.fr || ''}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        multilingual_equivalents: {
+                          ...editDraft.multilingual_equivalents,
+                          fr: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Spanish Equivalent</label>
+                  <input
+                    type="text"
+                    value={editDraft.multilingual_equivalents?.es || ''}
+                    onChange={(e) =>
+                      setEditDraft({
+                        ...editDraft,
+                        multilingual_equivalents: {
+                          ...editDraft.multilingual_equivalents,
+                          es: e.target.value,
+                        },
+                      })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
                   <label className="font-semibold block mb-1">Egyptian Arabic (العامية)</label>
                   <input
                     type="text"
@@ -1262,6 +2115,27 @@ export function AdminPage({
                   />
                 </div>
                 <div>
+                  <label className="font-semibold block mb-1">Source / Reference</label>
+                  <input
+                    type="text"
+                    value={editDraft.source_reference || ''}
+                    onChange={(e) =>
+                      setEditDraft({ ...editDraft, source_reference: e.target.value })
+                    }
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Date of Verification</label>
+                  <input
+                    type="text"
+                    value={editDraft.verified_at || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, verified_at: e.target.value })}
+                    placeholder="YYYY-MM-DD"
+                    className="w-full h-9 px-3 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
                   <label className="font-semibold block mb-1">Literal Meaning (if distinct)</label>
                   <input
                     type="text"
@@ -1286,6 +2160,40 @@ export function AdminPage({
                     <option value="flagged">Flagged</option>
                   </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold block mb-1">Definition (English)</label>
+                  <textarea
+                    rows={2}
+                    value={editDraft.definition_en || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, definition_en: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Definition (Arabic)</label>
+                  <textarea
+                    rows={2}
+                    dir="rtl"
+                    value={editDraft.definition_ar || ''}
+                    onChange={(e) => setEditDraft({ ...editDraft, definition_ar: e.target.value })}
+                    className="w-full p-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] font-arabic"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold block mb-1">Detailed Explanation & Disciplinary Context</label>
+                <textarea
+                  rows={2}
+                  value={editDraft.detailed_explanation || ''}
+                  onChange={(e) =>
+                    setEditDraft({ ...editDraft, detailed_explanation: e.target.value })
+                  }
+                  className="w-full p-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622]"
+                />
               </div>
 
               <div>

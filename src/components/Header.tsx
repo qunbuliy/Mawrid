@@ -1,4 +1,4 @@
-import { BookMarked, Menu, MessageSquare, Moon, Sparkles, Sun, X } from 'lucide-react';
+import { Bookmark, BookMarked, Layers, Menu, MessageSquare, Moon, Sparkles, Sun, X } from 'lucide-react';
 import { UIStrings } from '../data/i18n.ts';
 import { InterfaceLang } from '../types/glossary.ts';
 import { AppRouteView } from '../utils/router.ts';
@@ -17,6 +17,7 @@ interface HeaderProps {
   onCloseMobileMenu: () => void;
   onNavigateHome: () => void;
   onNavigateGlossary: () => void;
+  onNavigateCategories: () => void;
   onNavigateReadingTutor: () => void;
   onOpenPersonalGlossary: () => void;
   onOpenStudyList: () => void;
@@ -37,6 +38,7 @@ export function Header({
   onCloseMobileMenu,
   onNavigateHome,
   onNavigateGlossary,
+  onNavigateCategories,
   onNavigateReadingTutor,
   onOpenPersonalGlossary,
   onOpenStudyList,
@@ -44,7 +46,7 @@ export function Header({
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-40 border-b border-[#D6E4F0] dark:border-[#233852] bg-white/95 dark:bg-[#132030]/95 backdrop-blur-sm">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6 sm:gap-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-6">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -62,10 +64,10 @@ export function Header({
           </span>
         </button>
 
-        {/* Zone 2: Concise Navigation Links (no Admin link exposed) */}
+        {/* Zone 2: Primary Academic Navigation */}
         <nav
           aria-label="Primary"
-          className="hidden md:flex items-center gap-6 text-sm font-medium text-[#435568] dark:text-[#CBD5E1]"
+          className="hidden md:flex items-center gap-5 lg:gap-6 text-sm font-medium text-[#435568] dark:text-[#CBD5E1]"
         >
           <button
             type="button"
@@ -77,6 +79,18 @@ export function Header({
             }`}
           >
             {t.navBrowse}
+          </button>
+          <button
+            type="button"
+            onClick={onNavigateCategories}
+            className={`hover:text-[#123B5D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 pb-0.5 ${
+              currentView === 'categories' || currentView === 'category'
+                ? 'text-[#1769AA] dark:text-[#38BDF8] font-semibold border-b-2 border-[#1769AA] dark:border-[#38BDF8]'
+                : ''
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 text-[#1769AA] dark:text-[#38BDF8]" />
+            <span>{t.navDisciplines}</span>
           </button>
           <button
             type="button"
@@ -97,28 +111,27 @@ export function Header({
           >
             <BookMarked className="w-3.5 h-3.5 text-[#1769AA] dark:text-[#38BDF8]" />
             <span>{t.navPersonalGlossary}</span>
-            {personalGlossaryCount > 0 && (
-              <span className="tabular-nums text-xs font-semibold text-[#1769AA] dark:text-[#38BDF8]">
-                ({personalGlossaryCount})
-              </span>
-            )}
           </button>
+        </nav>
+
+        {/* Zone 3: Study List, Tutor CTA, Language, Theme */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenStudyList}
-            className="hover:text-[#123B5D] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5"
+            aria-label={t.navStudyList}
+            title={t.navStudyList}
+            className="hidden sm:inline-flex h-9 px-2.5 rounded-lg border border-[#D6E4F0] dark:border-[#233852] bg-[#F7FAFE] dark:bg-[#0D1622] hover:border-[#1769AA] text-xs font-medium text-[#123B5D] dark:text-[#CBD5E1] items-center gap-1.5 transition-colors whitespace-nowrap"
           >
-            <span>{t.navStudyList}</span>
+            <Bookmark className="w-3.5 h-3.5 text-[#1769AA] dark:text-[#38BDF8]" />
+            <span className="hidden lg:inline">{t.navStudyList}</span>
             {studyCount > 0 && (
-              <span className="tabular-nums text-xs font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+              <span className="tabular-nums text-[11px] font-semibold text-[#16A34A] dark:text-[#4ADE80]">
                 ({studyCount})
               </span>
             )}
           </button>
-        </nav>
 
-        {/* Zone 3: Language, Theme, and Primary Tutor CTA */}
-        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenAiTutor}
@@ -185,6 +198,17 @@ export function Header({
           <button
             type="button"
             onClick={() => {
+              onNavigateCategories();
+              onCloseMobileMenu();
+            }}
+            className="w-full text-start px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#EAF4FF] dark:hover:bg-[#1A2B40] inline-flex items-center gap-2"
+          >
+            <Layers className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
+            <span>{t.navDisciplines}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               onNavigateReadingTutor();
               onCloseMobileMenu();
             }}
@@ -203,7 +227,8 @@ export function Header({
           >
             <BookMarked className="w-4 h-4 text-[#1769AA] dark:text-[#38BDF8]" />
             <span>
-              {t.navPersonalGlossary} ({personalGlossaryCount})
+              {t.navPersonalGlossary}
+              {personalGlossaryCount > 0 ? ` (${personalGlossaryCount})` : ''}
             </span>
           </button>
           <button
@@ -214,7 +239,8 @@ export function Header({
             }}
             className="w-full text-start px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-[#EAF4FF] dark:hover:bg-[#1A2B40]"
           >
-            {t.navStudyList} ({studyCount})
+            {t.navStudyList}
+            {studyCount > 0 ? ` (${studyCount})` : ''}
           </button>
           <button
             type="button"
